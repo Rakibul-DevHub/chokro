@@ -42,7 +42,7 @@ class _PassengerHomeScreenState extends State<PassengerHomeScreen> {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: c,
-      builder: (_, __) => ListView(
+      builder: (_, _) => ListView(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
         children: [
           _servicePills(),

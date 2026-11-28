@@ -14,13 +14,13 @@ class DriverTrip {
 }
 
 class DriverTripsController extends ChangeNotifier {
-  DriverTrip _active = const DriverTrip(
+  final DriverTrip _active = const DriverTrip(
     passenger: 'Tanvir Islam',
     route: 'Mirpur 10 → Gulshan 1',
     seats: '1 Seat',
     fare: '৳45',
   );
-  bool _hasActive = true;
+  final bool _hasActive = true;
 
   DriverTrip get active => _active;
   bool get hasActive => _hasActive;

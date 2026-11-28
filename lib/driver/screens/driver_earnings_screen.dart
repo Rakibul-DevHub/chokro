@@ -18,7 +18,7 @@ class _DriverEarningsScreenState extends State<DriverEarningsScreen> {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: c,
-      builder: (_, __) => ListView(
+      builder: (_, _) => ListView(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
         children: [
           Container(

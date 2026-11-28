@@ -25,7 +25,7 @@ class CBCard extends StatelessWidget {
         gradient: gradient,
         borderRadius: BorderRadius.circular(18),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(.06), blurRadius: 20, offset: const Offset(0, 4))
+          BoxShadow(color: Colors.black.withValues(alpha: .06), blurRadius: 20, offset: const Offset(0, 4))
         ],
       ),
       child: child,

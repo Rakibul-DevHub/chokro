@@ -7,6 +7,8 @@ import '../../../driver/screens/driver_trips_screen.dart';
 import '../../../driver/screens/driver_earnings_screen.dart';
 import '../../../driver/screens/driver_profile_screen.dart';
 import '../../core/models.dart';
+import '../../core/models.dart';
+import '../../core/models.dart';
 import '../../widgets/app_header.dart';
 import '../widgets/bottom_nav.dart';
 

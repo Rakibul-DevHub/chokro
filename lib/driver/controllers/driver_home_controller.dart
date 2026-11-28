@@ -8,7 +8,7 @@ class DriverHomeController extends ChangeNotifier {
   bool _online = false;
   bool _womenOnly = false;
   int _seats = 1;
-  int _fare = 45;
+  final int _fare = 45;
   String _start = 'Mirpur 10 Circle, Dhaka';
   String _end = 'Gulshan 1 DCC Market';
   bool _showRequests = false;

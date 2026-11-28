@@ -29,25 +29,25 @@ class AppHeader extends StatelessWidget {
               Text('Good morning, $firstName!', style: const TextStyle(fontSize: 11, color: Colors.white70)),
             ],
           ),
-          GestureDetector(
-            onTap: onToggleMode,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(.2),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withOpacity(.3)),
-              ),
-              child: Row(
-                children: [
-                  Text(driver ? '👤' : '🏍️', style: const TextStyle(fontSize: 12)),
-                  const SizedBox(width: 6),
-                  Text(driver ? 'Passenger Mode' : 'Driver Mode',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
-                ],
-              ),
-            ),
-          ),
+          // GestureDetector(
+          //   onTap: onToggleMode,
+          //   child: Container(
+          //     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          //     decoration: BoxDecoration(
+          //       color: Colors.white.withOpacity(.2),
+          //       borderRadius: BorderRadius.circular(20),
+          //       border: Border.all(color: Colors.white.withOpacity(.3)),
+          //     ),
+          //     child: Row(
+          //       children: [
+          //         Text(driver ? '👤' : '🏍️', style: const TextStyle(fontSize: 12)),
+          //         const SizedBox(width: 6),
+          //         Text(driver ? 'Passenger Mode' : 'Driver Mode',
+          //             style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
+          //       ],
+          //     ),
+          //   ),
+          // ),
         ],
       ),
     );

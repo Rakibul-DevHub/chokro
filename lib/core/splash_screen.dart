@@ -12,6 +12,7 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
+  Timer? _navTimer;
 
   @override
   void initState() {
@@ -26,6 +27,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   void dispose() {
     _ctrl.dispose();
     super.dispose();
+    _navTimer?.cancel();
   }
 
   @override

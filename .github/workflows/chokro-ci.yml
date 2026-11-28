@@ -1,0 +1,91 @@
+name: Chokro CI — Auto-versioned APK
+
+on:
+  push:
+    branches: [ "main", "rakibul" ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+# Required to create releases + upload assets
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    # Skip release creation on PRs — only run when code actually lands
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history so we can read tags if needed
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze project
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      # -------- Compute version --------
+      # Reads base version (e.g. 1.0.0) from pubspec, appends run number as build number.
+      - name: Read pubspec version
+        id: version
+        run: |
+          BASE=$(grep '^version:' pubspec.yaml | sed 's/version: *//' | cut -d'+' -f1 | tr -d '[:space:]')
+          BUILD=${{ github.run_number }}
+          FULL="${BASE}+${BUILD}"
+          echo "base=$BASE"       >> $GITHUB_OUTPUT
+          echo "build=$BUILD"     >> $GITHUB_OUTPUT
+          echo "full=$FULL"       >> $GITHUB_OUTPUT
+          echo "tag=v${FULL}"     >> $GITHUB_OUTPUT
+          echo "Computed version: $FULL (tag v${FULL})"
+
+      # -------- Build --------
+      - name: Build APK
+        run: flutter build apk --release --build-number=${{ steps.version.outputs.build }}
+
+      - name: Rename APK with version
+        run: |
+          SRC=build/app/outputs/flutter-apk/app-release.apk
+          DEST=build/app/outputs/flutter-apk/chokro-${{ steps.version.outputs.full }}.apk
+          mv "$SRC" "$DEST"
+          echo "Renamed to $DEST"
+
+      # -------- Release --------
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "Chokro ${{ steps.version.outputs.full }}"
+          body: |
+            Auto-built from commit `${{ github.sha }}` on branch `${{ github.ref_name }}`.
+
+            **Version:** `${{ steps.version.outputs.full }}`
+            **Build number:** `${{ steps.version.outputs.build }}`
+            **Commit:** ${{ github.sha }}
+          files: build/app/outputs/flutter-apk/chokro-${{ steps.version.outputs.full }}.apk
+          draft: false
+          prerelease: ${{ github.ref_name != 'main' }}   # develop builds marked as pre-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
