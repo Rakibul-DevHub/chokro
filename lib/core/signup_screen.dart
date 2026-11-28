@@ -2,7 +2,7 @@ import 'package:chokro/core/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../shared/screens/main_shell.dart';
-import 'models.dart';
+import 'app_models.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -43,16 +43,14 @@ class _SignupScreenState extends State<SignupScreen> {
       return _toast('Phone must be 11 digits (starting with 01)');
     }
 
-    AppState.userName = name;
-    AppState.userPhone = phone;
+    AppState().userName = name;     // ✅ instance access
+    AppState().userPhone = phone;   // ✅ instance access
     setState(() => _otpStep = true);
     _toast('OTP sent to $phone 📩');
   }
 
   Future<void> _verify() async {
     if (_verifying) return;
-
-    // Flush focus so the last box's text is committed
     FocusScope.of(context).unfocus();
 
     final code = _otpCtrl.map((c) => c.text).join();
@@ -63,13 +61,9 @@ class _SignupScreenState extends State<SignupScreen> {
     }
 
     setState(() => _verifying = true);
-
-    // Small delay so the "✅" tap is visible
     await Future.delayed(const Duration(milliseconds: 150));
-
     if (!mounted) return;
 
-    // ✅ Direct navigation — does NOT depend on named routes
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => const MainShell()),
     );
@@ -156,9 +150,11 @@ class _SignupScreenState extends State<SignupScreen> {
   }
 
   Widget _step2() {
+    // ✅ instance access — line 161 equivalent
+    final phone = AppState().userPhone;
     return Column(
       children: [
-        Text('Enter 6-digit OTP sent to ${AppState.userPhone}',
+        Text('Enter 6-digit OTP sent to $phone',
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 12, color: CBColors.slate)),
         const SizedBox(height: 18),
@@ -194,20 +190,16 @@ class _SignupScreenState extends State<SignupScreen> {
                   ),
                 ),
                 onChanged: (v) {
-                  debugPrint('[CB] otp[$i]="$v"');
-                  // Backspace → move back
                   if (v.isEmpty && i > 0) {
                     _otpFocus[i - 1].requestFocus();
                     return;
                   }
-                  // Typed → advance
                   if (v.isNotEmpty) {
                     if (i < 5) {
                       _otpFocus[i + 1].requestFocus();
                     } else {
                       _otpFocus[i].unfocus();
                     }
-                    // Auto-submit when all 6 filled
                     final all = _otpCtrl.map((c) => c.text).join();
                     if (all.length == 6) _verify();
                   }

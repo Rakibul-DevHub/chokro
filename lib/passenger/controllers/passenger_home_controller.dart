@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../core/models.dart';
+import '../../core/app_models.dart';
 
 class PassengerHomeController extends ChangeNotifier {
   ServiceType _service = ServiceType.pool;

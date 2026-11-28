@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../core/models.dart';
+import '../../core/app_models.dart';
 
 class DriverProfileController extends ChangeNotifier {
   final String name = 'Rafiq Ahmed';
@@ -8,7 +8,7 @@ class DriverProfileController extends ChangeNotifier {
   final String plate = 'DHAKA METRO-HA-12-3456';
 
   void switchToPassenger() {
-    AppState.mode = AppMode.passenger;
+    AppState().setMode(AppMode.passenger);
     notifyListeners();
   }
 }

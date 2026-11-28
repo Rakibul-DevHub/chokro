@@ -3,7 +3,7 @@ import 'package:chokro/passenger/screens/modals/map_picker_screen.dart';
 import 'package:flutter/material.dart';
 import '../../shared/widgets/common_widgets.dart';
 import '../core/data.dart';
-import '../core/models.dart';
+import '../core/app_models.dart';
 import '../core/theme.dart';
 import 'controllers/passenger_home_controller.dart';
 
