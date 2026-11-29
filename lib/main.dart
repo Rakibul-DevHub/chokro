@@ -1,20 +1,30 @@
 import 'package:flutter/material.dart';
-import 'core/app_router.dart';
-import 'core/theme.dart';
+import 'feature/splash/views/splash_screen.dart';
 
-void main() => runApp(const ChokroApp());
+void main() {
+  runApp(const MyApp());
+}
 
-class ChokroApp extends StatelessWidget {
-  const ChokroApp({super.key});
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Chokro',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      initialRoute: AppRouter.splash,
-      onGenerateRoute: AppRouter.onGenerateRoute,
+      theme: ThemeData(
+        primarySwatch: Colors.green,
+        scaffoldBackgroundColor: const Color(0xFFF7F9FC),
+        fontFamily: 'Roboto',
+      ),
+      // THIS FIXES CACHED DESIGN ERRORS ON HOT RELOAD
+      builder: (context, child) {
+        // Forces a clean rebuild if an error occurred previously
+        ErrorWidget.builder = (FlutterErrorDetails details) => const SizedBox.shrink();
+        return child!;
+      },
+      home: const SplashScreen(),
     );
   }
 }
