@@ -182,7 +182,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Container(height: 30, width: 1, color: Colors.grey.shade300),
           _buildStatItem('TK 8480', 'Total Saved'),
           Container(height: 30, width: 1, color: Colors.grey.shade300),
-          _buildStatItem('4.9', 'Rating'),
+          _buildStatItem("4.9", 'Rating'),
         ],
       ),
     );
