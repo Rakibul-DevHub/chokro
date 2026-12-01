@@ -43,8 +43,8 @@ void main() async {
 
   // 2. Initialize Supabase
   await Supabase.initialize(
-    url: 'YOUR_SUPABASE_URL',         // <--- Paste your URL here
-    anonKey: 'sb_publishable_XQHEm3js4afB50_3xAQrkw_LDEnFMXu', // <--- Paste your Anon Key here
+    url: 'sb_publishable_XQHEm3js4afB50_3xAQrkw_LDEnFMXu',         // <--- Paste your URL here
+    anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJmb3JqcnNiaWx6Y2NnY2ZzcGp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU3NjkzNzEsImV4cCI6MjExMTM0NTM3MX0.KiIyfu5xDwQ-EHkLrv1rhyA0zHpXfet9LrWaER3wwP4', // <--- Paste your Anon Key here
   );
 
   // 3. Run the app
