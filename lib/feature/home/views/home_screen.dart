@@ -619,7 +619,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Good morning, rter!',
+            'Good morning, User!',
             style: TextStyle(color: Colors.white70, fontSize: 14),
           ),
         ],
