@@ -178,24 +178,22 @@
 //                           borderSide: BorderSide(color: _greenColor, width: 1.5),
 //                         ),
 //                       ),
-//                       onChanged: (value) {
-//                         // Move to next field on input
-//                         if (value.isNotEmpty && index < 5) {
-//                           _focusNodes[index + 1].requestFocus();
-//                         }
-//                         // Move to previous field on backspace
-//                         else if (value.isEmpty && index > 0) {
-//                           _focusNodes[index - 1].requestFocus();
-//                         }
-//                         // Auto-verify if all 6 digits are filled
-//                         if (index == 5 && value.isNotEmpty) {
-//                           _verifyOtp();
-//                         }
-//                       },
-//                     ),
-//                   );
-//                 }),
-//               ),
+//                       onChanged: (value) onChanged: (value) {
+//   // Move focus
+//   if (value.isNotEmpty && index < 5) {
+//     _focusNodes[index + 1].requestFocus();
+//   } else if (value.isEmpty && index > 0) {
+//     _focusNodes[index - 1].requestFocus();
+//   }
+//
+//   // Auto-submit on 6th digit
+//   if (index == 5 && value.isNotEmpty) {
+//     FocusScope.of(context).unfocus();
+//     if (!_authController.isLoading.value) {
+//       _verifyOtp();
+//     }
+//   }
+// },
 //               const SizedBox(height: 30),
 //
 //               // Resend Timer
