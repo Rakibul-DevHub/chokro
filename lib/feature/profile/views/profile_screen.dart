@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
-
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+// আপনার লগইন/সাইনআপ স্ক্রিনের সঠিক পাথ দিন। যদি লগইন স্ক্রিন signup.dart ফাইলে থাকে:
+import '../../auth/views/signup.dart';
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -76,8 +80,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   width: double.infinity,
                   height: 50,
                   child: OutlinedButton(
-                    onPressed: () {
-                      // TODO: Handle Logout
+                    onPressed: () async {
+                      // ১. কনফার্মেশন ডায়ালগ
+                      final shouldLogout = await Get.dialog<bool>(
+                        AlertDialog(
+                          title: const Text('Log Out'),
+                          content: const Text('Are you sure you want to log out?'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Get.back(result: false),
+                              child: const Text('Cancel'),
+                            ),
+                            TextButton(
+                              onPressed: () => Get.back(result: true),
+                              child: const Text('Logout', style: TextStyle(color: Colors.red)),
+                            ),
+                          ],
+                        ),
+                      );
+
+                      if (shouldLogout != true) return;
+
+                      try {
+                        // ২. Supabase থেকে লগআউট
+                        await Supabase.instance.client.auth.signOut();
+
+                        // ৩. লগইন/সাইনআপ স্ক্রিনে ফিরে যান (GetX দিয়ে)
+                        // এখানে SignupScreen() এর জায়গায় আপনার লগইন স্ক্রিনের নাম দিবেন (যেমন: LoginScreen())
+                        Get.offAll(() => const SignupScreen());
+
+                      } catch (e) {
+                        Get.snackbar(
+                          'Error',
+                          'Logout failed: $e',
+                          snackPosition: SnackPosition.BOTTOM,
+                          backgroundColor: Colors.red,
+                          colorText: Colors.white,
+                        );
+                      }
                     },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.red,

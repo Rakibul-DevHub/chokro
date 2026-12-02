@@ -26,13 +26,13 @@ class AuthController extends GetxController {
       isLoading.value = true;
       await _supabase.auth.signInWithOtp(phone: formattedPhone);
       print('[AUTH] OTP sent successfully');
-
       Get.snackbar(
-        'OTP Sent',
-        'Check your phone: $phone\n(Test OTP: 100200)',
+        "Success", // টাইটেল
+        "OTP Sent to Your Mobile Number", // মেসেজ
         backgroundColor: const Color(0xFF22C55E),
         colorText: Colors.white,
         snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 3),
       );
     } on AuthException catch (e) {
       print('[AUTH] AuthException: ${e.message}');
