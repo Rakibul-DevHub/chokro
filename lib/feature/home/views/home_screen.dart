@@ -599,7 +599,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(
                 children: [
                   const Text(
-                    'CholoBondhu',
+                    'Chokro',
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
@@ -619,7 +619,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Good morning, rter!',
+            'Good morning, User!',
             style: TextStyle(color: Colors.white70, fontSize: 14),
           ),
         ],
