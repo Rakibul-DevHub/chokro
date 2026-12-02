@@ -510,8 +510,8 @@
 // }
 
 
-
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'; // 👈 Supabase ইমপোর্ট
 
 class HomeScreen extends StatefulWidget {
   final Function(int)? onTabChange;
@@ -535,9 +535,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedVehicle = 0;
   bool _isWomenOnly = false;
   int _selectedTimeFilter = 0;
-
-  // 0 = Instant, 1 = Single Day Pool, 2 = Full Month Regular
-  int _selectedPoolType = 0;
+  int _selectedPoolType = 0; // 0 = Instant, 1 = Single Day Pool, 2 = Full Month Regular
 
   @override
   Widget build(BuildContext context) {
@@ -579,8 +577,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // --- HEADER WIDGET ---
+  // --- HEADER WIDGET (Fixed) ---
   Widget _buildHeader() {
+    final user = Supabase.instance.client.auth.currentUser;
+
     return Container(
       padding: const EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 24),
       decoration: BoxDecoration(
@@ -618,9 +618,22 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Good morning, User!',
-            style: TextStyle(color: Colors.white70, fontSize: 14),
+
+          // ✅ FutureBuilder দিয়ে ডেটাবেস থেকে নাম আনা হচ্ছে
+          FutureBuilder<Map<String, dynamic>?>(
+            future: Supabase.instance.client.from('users').select('name').eq('id', user!.id).maybeSingle(),
+            builder: (context, snapshot) {
+              String displayName = 'User';
+
+              if (snapshot.hasData && snapshot.data != null) {
+                displayName = snapshot.data!['name'] ?? 'User';
+              }
+
+              return Text(
+                'Good morning, $displayName',
+                style: const TextStyle(color: Colors.white70, fontSize: 14),
+              );
+            },
           ),
         ],
       ),
@@ -884,7 +897,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // --- DYNAMIC RIDE FORM ---
   Widget _buildRideForm() {
-    // Logic Flags
     bool isCarpooling = _selectedRideType == 0;
     bool isInstant = isCarpooling && _selectedPoolType == 0;
     bool isFullMonth = isCarpooling && _selectedPoolType == 2;

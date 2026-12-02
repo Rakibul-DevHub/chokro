@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../home/views/home_screen.dart';
 import '../../navigation/view/bottom_nav.dart';
+import '../../auth/views/signup.dart';
 
 class AuthController extends GetxController {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -10,7 +11,7 @@ class AuthController extends GetxController {
   var isLoading = false.obs;
 
   // ✅ FIX: Send OTP with proper formatting
-  Future<void> sendOtp(String phone) async {
+  Future<void> sendOtp(String phone,String name) async {
     if (phone.isEmpty) return;
 
     // Remove any + or spaces, ensure 880 prefix
@@ -24,7 +25,9 @@ class AuthController extends GetxController {
 
     try {
       isLoading.value = true;
-      await _supabase.auth.signInWithOtp(phone: formattedPhone);
+      await _supabase.auth.signInWithOtp(phone: formattedPhone,
+        data: {'name': name},
+      );
       print('[AUTH] OTP sent successfully');
       Get.snackbar(
         "Success", // টাইটেল
@@ -45,21 +48,18 @@ class AuthController extends GetxController {
     }
   }
 
-  // ✅ FIX: Verify OTP with proper formatting + debug
-  Future<void> verifyOtp(String phone, String otp) async {
+  // ✅ নামটা পাস করার জন্য ফাংশনে একটি অপশনাল প্যারামিটার যোগ করলাম (name)
+  Future<void> verifyOtp(String phone, String otp, {String? name}) async {
     if (otp.length < 6) {
       Get.snackbar('Error', 'Please enter the complete 6-digit OTP', backgroundColor: Colors.red, colorText: Colors.white);
       return;
     }
 
-    // Same formatting as sendOtp
     String cleanPhone = phone.replaceAll(RegExp(r'[^\d]'), '');
     if (cleanPhone.startsWith('0')) {
       cleanPhone = '88' + cleanPhone;
     }
     final formattedPhone = '+$cleanPhone';
-
-    print('[AUTH] Verifying OTP: $otp for $formattedPhone');
 
     try {
       isLoading.value = true;
@@ -70,9 +70,20 @@ class AuthController extends GetxController {
         phone: formattedPhone,
       );
 
-      print('[AUTH] Session: ${response.session}');
-
       if (response.session != null) {
+        // ✅ এখানে আমরা নামটা Supabase-এর ডেটাবেসে সেভ করবো
+        if (name != null && name.isNotEmpty) {
+          try {
+            await _supabase.from('users').upsert({
+              'id': response.user!.id,
+              'phone': formattedPhone,
+              'name': name,
+            });
+          } catch (e) {
+            print('Failed to save name to DB: $e');
+          }
+        }
+
         Get.snackbar(
           'Success',
           'Login successful!',
@@ -84,13 +95,34 @@ class AuthController extends GetxController {
         Get.snackbar('Error', 'Session not created. Please try again.', backgroundColor: Colors.red, colorText: Colors.white);
       }
     } on AuthException catch (e) {
-      print('[AUTH] Verify AuthException: ${e.message}');
       Get.snackbar('Verification Failed', e.message, backgroundColor: Colors.red, colorText: Colors.white);
     } catch (e) {
-      print('[AUTH] Verify Error: $e');
       Get.snackbar('Error', 'Invalid OTP. Please try again.', backgroundColor: Colors.red, colorText: Colors.white);
     } finally {
       isLoading.value = false;
     }
   }
+  // ✅ Logout Function
+  Future<void> logout() async {
+    try {
+      isLoading.value = true;
+      await _supabase.auth.signOut();
+
+      // Signup/Login স্ক্রিনে ফিরে যাওয়া (পাথ আপনার প্রজেক্ট অনুযায়ী ঠিক করে নিন)
+      // যদি signup স্ক্রিনের নাম LoginScreen হয়, তবে সেটি বসাবেন।
+      Get.offAll(() => SignupScreen());
+
+      Get.snackbar(
+        'Logged Out',
+        'You have been logged out successfully.',
+        backgroundColor: Colors.orange,
+        colorText: Colors.white,
+      );
+    } catch (e) {
+      Get.snackbar('Error', 'Logout failed: $e', backgroundColor: Colors.red, colorText: Colors.white);
+    } finally {
+      isLoading.value = false;
+    }
+  }
 }
+
