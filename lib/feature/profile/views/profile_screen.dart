@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../auth/controller/auth_controller.dart';
+import '../../auth/views/signup.dart';
+import 'edit_profile_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -21,92 +26,146 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bgColor,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 30),
-          child: Column(
-            children: [
-              const SizedBox(height: 20),
+    return FutureBuilder<Map<String, dynamic>?>(
+      // ✅ ডেটাবেস থেকে ডেটা আনবে
+      future: _getUserProfile(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
 
-              // --- 1. PROFILE HEADER ---
-              _buildProfileHeader(),
-              const SizedBox(height: 24),
+        final userData = snapshot.data;
 
-              // --- 2. STATS ROW ---
-              _buildStatsRow(),
-              const SizedBox(height: 24),
+        // ✅ ডেটাবেসে নাম থাকলে সেটা দেখাবে, না থাকলে ফোন নম্বরের শেষ ৪ ডিজিট দেখাবে
+        String displayName = userData?['name'] ?? '';
+        String displayPhone = userData?['phone'] ?? Supabase.instance.client.auth.currentUser?.phone ?? 'No phone';
 
-              // --- 3. SETTINGS SECTIONS ---
-              _buildSectionTitle('Account Settings'),
-              _buildSettingsCard([
-                _buildSettingsTile(Icons.person_outline, 'Personal Information', 'Name, email, phone'),
-                _buildSettingsTile(Icons.account_balance_wallet_outlined, 'Payment Methods', 'bKash, Nagad, Cards'),
-                _buildSettingsTile(Icons.location_on_outlined, 'Saved Addresses', 'Home, Office'),
-              ]),
+        if (displayName.isEmpty) {
+          displayName = displayPhone.length >= 4 ? 'User ${displayPhone.substring(displayPhone.length - 4)}' : 'User';
+        }
 
-              const SizedBox(height: 24),
-              _buildSectionTitle('Preferences'),
-              _buildSettingsCard([
-                _buildSwitchTile(Icons.notifications_none, 'Push Notifications', _pushNotifications, (val) {
-                  setState(() => _pushNotifications = val);
-                }),
-                // _buildSwitchTile(Icons.dark_mode_outlined, 'Dark Mode', _darkMode, (val) {
-                //   setState(() => _darkMode = val);
-                // }),
-                // _buildSettingsTile(Icons.language, 'Language', 'English (US)'),
-              ]),
+        return Scaffold(
+          backgroundColor: _bgColor,
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 30),
+              child: Column(
+                children: [
+                  const SizedBox(height: 20),
 
-              const SizedBox(height: 24),
-              _buildSectionTitle('Support & Legal'),
-              _buildSettingsCard([
-                _buildSettingsTile(Icons.help_outline, 'Help & Support', 'FAQ, Contact Us'),
-                _buildSettingsTile(Icons.shield_outlined, 'Safety Center', 'Emergency contacts'),
-                _buildSettingsTile(Icons.privacy_tip_outlined, 'Privacy Policy', ''),
-                _buildSettingsTile(Icons.description_outlined, 'Terms of Service', ''),
-              ]),
+                  // --- 1. PROFILE HEADER ---
+                  _buildProfileHeader(displayName, displayPhone),
+                  const SizedBox(height: 24),
 
-              const SizedBox(height: 32),
+                  // --- 2. STATS ROW ---
+                  _buildStatsRow(),
+                  const SizedBox(height: 24),
 
-              // --- 4. LOGOUT BUTTON ---
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: OutlinedButton(
-                    onPressed: () {
-                      // TODO: Handle Logout
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      side: const BorderSide(color: Colors.red),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                  // --- 3. SETTINGS SECTIONS ---
+                  _buildSectionTitle('Account Settings'),
+                  _buildSettingsCard([
+                    _buildSettingsTile(Icons.person_outline, 'Personal Information', 'Name, email, phone'),
+                    _buildSettingsTile(Icons.account_balance_wallet_outlined, 'Payment Methods', 'bKash, Nagad, Cards'),
+                    _buildSettingsTile(Icons.location_on_outlined, 'Saved Addresses', 'Home, Office'),
+                  ]),
+
+                  const SizedBox(height: 24),
+                  _buildSectionTitle('Preferences'),
+                  _buildSettingsCard([
+                    _buildSwitchTile(Icons.notifications_none, 'Push Notifications', _pushNotifications, (val) {
+                      setState(() => _pushNotifications = val);
+                    }),
+                  ]),
+
+                  const SizedBox(height: 24),
+                  _buildSectionTitle('Support & Legal'),
+                  _buildSettingsCard([
+                    _buildSettingsTile(Icons.help_outline, 'Help & Support', 'FAQ, Contact Us'),
+                    _buildSettingsTile(Icons.shield_outlined, 'Safety Center', 'Emergency contacts'),
+                    _buildSettingsTile(Icons.privacy_tip_outlined, 'Privacy Policy', ''),
+                    _buildSettingsTile(Icons.description_outlined, 'Terms of Service', ''),
+                  ]),
+
+                  const SizedBox(height: 32),
+
+                  // --- 4. LOGOUT BUTTON ---
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final shouldLogout = await Get.dialog<bool>(
+                            AlertDialog(
+                              title: const Text('Log Out'),
+                              content: const Text('Are you sure you want to log out?'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Get.back(result: false),
+                                  child: const Text('Cancel'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Get.back(result: true),
+                                  child: const Text('Logout', style: TextStyle(color: Colors.red)),
+                                ),
+                              ],
+                            ),
+                          );
+
+                          if (shouldLogout == true) {
+                            final authController = Get.find<AuthController>();
+                            await authController.logout();
+                          }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.red,
+                          side: const BorderSide(color: Colors.red),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text(
+                          'Log Out',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ),
-                    child: const Text(
-                      'Log Out',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Version 1.0.0',
+                    style: TextStyle(color: _labelColor, fontSize: 12),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Version 1.0.0',
-                style: TextStyle(color: _labelColor, fontSize: 12),
-              ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
+  // ✅ Supabase থেকে আসল ডেটা আনার ফাংশন
+  Future<Map<String, dynamic>?> _getUserProfile() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return null;
+
+    try {
+      final response = await Supabase.instance.client
+          .from('users')
+          .select()
+          .eq('id', user.id)
+          .maybeSingle();
+      return response;
+    } catch (e) {
+      print('Error fetching profile: $e');
+      return null;
+    }
+  }
+
   // --- PROFILE HEADER ---
-  Widget _buildProfileHeader() {
+  Widget _buildProfileHeader(String name, String phone) {
     return Column(
       children: [
         // Avatar
@@ -125,10 +184,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ],
           ),
-          child: const Center(
+          child: Center(
             child: Text(
-              'R',
-              style: TextStyle(
+              name.isNotEmpty ? name[0].toUpperCase() : 'U',
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 40,
                 fontWeight: FontWeight.bold,
@@ -140,7 +199,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
         // Name & Phone
         Text(
-          'Rafiq Ahmed',
+          name,
           style: TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.bold,
@@ -149,7 +208,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          '+880 1712 345678',
+          phone,
           style: TextStyle(
             fontSize: 14,
             color: _labelColor,
@@ -159,7 +218,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
         // Edit Profile Button
         TextButton(
-          onPressed: () {},
+          onPressed: () async {
+            // ✅ Edit Profile স্ক্রিনে ডাইনামিক ডেটা পাস করা
+            await Get.to(() => EditProfileScreen(
+              currentName: name,
+              currentPhone: phone,
+            ));
+
+            // এডিট করে ফিরে আসার পর স্ক্রিন রিফ্রেশ হবে
+            if (mounted) setState(() {});
+          },
           child: Text(
             'Edit Profile',
             style: TextStyle(

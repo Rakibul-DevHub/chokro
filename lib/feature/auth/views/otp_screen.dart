@@ -5,14 +5,15 @@
 // import '../../navigation/view/bottom_nav.dart';
 //
 //
-// class OtpScreen extends StatefulWidget {
-//   final String mobileNumber;
-//
-//   const OtpScreen({super.key, required this.mobileNumber});
-//
-//   @override
-//   State<OtpScreen> createState() => _OtpScreenState();
-// }
+//class OtpScreen extends StatefulWidget {
+//final String mobileNumber;
+//final String name; // 👈 এখানে নাম রাখার জায়গা তৈরি হলো
+
+//const OtpScreen({super.key, required this.mobileNumber, required this.name});
+
+//@override
+// State<OtpScreen> createState() => _OtpScreenState();
+//}
 //
 // class _OtpScreenState extends State<OtpScreen> {
 //   final List<TextEditingController> _controllers = List.generate(6, (_) => TextEditingController(text: "1"));
@@ -68,14 +69,18 @@
 //     String otp = _controllers.map((c) => c.text).join();
 //
 //     if (otp.length < 6) {
-//       ScaffoldMessenger.of(context).showSnackBar(
-//         const SnackBar(
-//           content: Text('Please enter the complete 6-digit OTP'),
-//           backgroundColor: Colors.red,
-//         ),
+//       Get.snackbar(
+//         'Error',
+//         'Please enter the complete 6-digit OTP',
+//         backgroundColor: Colors.red,
+//         colorText: Colors.white,
 //       );
 //       return;
 //     }
+//
+//     // ✅ এখানে widget.name পাস করা হলো
+//     _authController.verifyOtp(widget.mobileNumber, otp, name: widget.name);
+//   }
 //
 //     // Show loading state
 //     setState(() => _isLoading = true);
@@ -178,24 +183,22 @@
 //                           borderSide: BorderSide(color: _greenColor, width: 1.5),
 //                         ),
 //                       ),
-//                       onChanged: (value) {
-//                         // Move to next field on input
-//                         if (value.isNotEmpty && index < 5) {
-//                           _focusNodes[index + 1].requestFocus();
-//                         }
-//                         // Move to previous field on backspace
-//                         else if (value.isEmpty && index > 0) {
-//                           _focusNodes[index - 1].requestFocus();
-//                         }
-//                         // Auto-verify if all 6 digits are filled
-//                         if (index == 5 && value.isNotEmpty) {
-//                           _verifyOtp();
-//                         }
-//                       },
-//                     ),
-//                   );
-//                 }),
-//               ),
+//                       onChanged: (value) onChanged: (value) {
+//   // Move focus
+//   if (value.isNotEmpty && index < 5) {
+//     _focusNodes[index + 1].requestFocus();
+//   } else if (value.isEmpty && index > 0) {
+//     _focusNodes[index - 1].requestFocus();
+//   }
+//
+//   // Auto-submit on 6th digit
+//   if (index == 5 && value.isNotEmpty) {
+//     FocusScope.of(context).unfocus();
+//     if (!_authController.isLoading.value) {
+//       _verifyOtp();
+//     }
+//   }
+// },
 //               const SizedBox(height: 30),
 //
 //               // Resend Timer
@@ -278,13 +281,17 @@ import '../controller/auth_controller.dart';
 
 class OtpScreen extends StatefulWidget {
   final String mobileNumber;
+  final String name;
 
-  const OtpScreen({super.key, required this.mobileNumber});
+  const OtpScreen({
+    super.key,
+    required this.mobileNumber,
+    required this.name
+  });
 
   @override
-  State<OtpScreen> createState() => _OtpScreenState();
+  State<OtpScreen> createState() => _OtpScreenState(); // 👈 এই লাইনটি নিশ্চিত করুন
 }
-
 class _OtpScreenState extends State<OtpScreen> {
   // Initialized empty
   final List<TextEditingController> _controllers = List.generate(6, (_) => TextEditingController());
@@ -329,8 +336,8 @@ class _OtpScreenState extends State<OtpScreen> {
   void _verifyOtp() {
     String otp = _controllers.map((c) => c.text).join();
 
-    // Calls the controller to verify with Supabase
-    _authController.verifyOtp(widget.mobileNumber, otp);
+    // 👈 এখানে name: widget.name যোগ করুন
+    _authController.verifyOtp(widget.mobileNumber, otp, name: widget.name);
   }
 
   @override
@@ -431,7 +438,8 @@ class _OtpScreenState extends State<OtpScreen> {
                     else
                       GestureDetector(
                         onTap: () {
-                          _authController.sendOtp(widget.mobileNumber);
+                          //👈 এখানে খালি স্ট্রিং বা একটি ডিফল্ট নাম পাস করুন
+                          _authController.sendOtp(widget.mobileNumber,"");
                           _startTimer();
                         },
                         child: Text(
