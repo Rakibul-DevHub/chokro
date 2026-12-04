@@ -395,7 +395,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
           if (isFullMonth) ...[
             const SizedBox(height: 16),
-            const Text('RETURN DATE & TIME (BACK TO HOME)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+            const Text('End DATE & TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
             const SizedBox(height: 6),
             Row(
               children: [
