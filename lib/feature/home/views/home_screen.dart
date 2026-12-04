@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../controller/location_controller.dart';
 import 'map_picker_screen.dart';
 
@@ -27,7 +29,59 @@ class _HomeScreenState extends State<HomeScreen> {
   // 0 = Single Day, 1 = Full Month
   int _selectedPoolType = 0;
 
+  // Office commute dates & pickup times (used for both Single Day and Full Month)
+  DateTime _startDate = DateTime(2026, 12, 5);
+  DateTime _endDate = DateTime(2027, 1, 4);
+  TimeOfDay _morningPickupTime = const TimeOfDay(hour: 8, minute: 30);
+  TimeOfDay _eveningPickupTime = const TimeOfDay(hour: 18, minute: 0);
+
   final LocationController _locController = Get.put(LocationController());
+
+  String _formatDate(DateTime date) {
+    return DateFormat('dd - MMM - yyyy').format(date);
+  }
+
+  String _formatTime(TimeOfDay time) {
+    final now = DateTime.now();
+    final dt = DateTime(now.year, now.month, now.day, time.hour, time.minute);
+    return DateFormat('hh:mm a').format(dt);
+  }
+
+  Future<void> _pickDate({required bool isStart}) async {
+    final initial = isStart ? _startDate : _endDate;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2024),
+      lastDate: DateTime(2030),
+    );
+    if (picked != null) {
+      setState(() {
+        if (isStart) {
+          _startDate = picked;
+          if (_endDate.isBefore(_startDate)) {
+            _endDate = _startDate.add(const Duration(days: 30));
+          }
+        } else {
+          _endDate = picked;
+        }
+      });
+    }
+  }
+
+  Future<void> _pickTime({required bool isMorning}) async {
+    final initial = isMorning ? _morningPickupTime : _eveningPickupTime;
+    final picked = await showTimePicker(context: context, initialTime: initial);
+    if (picked != null) {
+      setState(() {
+        if (isMorning) {
+          _morningPickupTime = picked;
+        } else {
+          _eveningPickupTime = picked;
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,22 +98,16 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 16),
               _buildRideTypes(),
               const SizedBox(height: 16),
-
-              // Show Pool Type only for Carpooling (Ride Type 0)
               if (_selectedRideType == 0) ...[
                 _buildPoolTypeToggle(),
                 const SizedBox(height: 16),
               ],
-
               _buildVehicleSelection(),
               const SizedBox(height: 16),
-
-              // ✅ Show Women Only toggle for CNG (1) and Car (2)
               if (_selectedVehicle == 1 || _selectedVehicle == 2) ...[
                 _buildWomenOnlyToggle(),
                 const SizedBox(height: 16),
               ],
-
               _buildRideForm(),
             ],
           ),
@@ -100,8 +148,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   Image.network(
                     'https://cdn-icons-png.flaticon.com/512/3097/3097180.png',
                     height: 24,
-                    errorBuilder: (context, error, stackTrace) =>
-                    const Icon(Icons.directions_car, color: Colors.white, size: 24),
+                    errorBuilder: (context, error, stackTrace) => const Icon(
+                      Icons.directions_car,
+                      color: Colors.white,
+                      size: 24,
+                    ),
                   ),
                 ],
               ),
@@ -111,15 +162,15 @@ class _HomeScreenState extends State<HomeScreen> {
           FutureBuilder<Map<String, dynamic>?>(
             future: user != null
                 ? Supabase.instance.client
-                .from('users')
-                .select('name')
-                .eq('id', user.id)
-                .maybeSingle()
+                      .from('users')
+                      .select('name')
+                      .eq('id', user.id)
+                      .maybeSingle()
                 : Future.value(null),
             builder: (context, snapshot) {
               String displayName = 'User';
               if (snapshot.hasData && snapshot.data != null) {
-                displayName = snapshot.data!['name'] ?? 'User';
+                displayName = snapshot.data!['name']?.toString() ?? 'User';
               }
               return Text(
                 'Good morning, $displayName',
@@ -137,24 +188,47 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          _buildRideTypeCard(0, 'Carpooling', 'Save up to 60%', Icons.eco, Colors.orange),
+          _buildRideTypeCard(
+            0,
+            'Carpooling',
+            'Save up to 60%',
+            Icons.eco,
+            Colors.orange,
+          ),
           const SizedBox(width: 10),
-          _buildRideTypeCard(1, 'Ride Share', 'Private Direct', Icons.bolt, Colors.deepOrange),
+          _buildRideTypeCard(
+            1,
+            'Ride Share',
+            'Private Direct',
+            Icons.bolt,
+            Colors.deepOrange,
+          ),
           const SizedBox(width: 10),
-          _buildRideTypeCard(2, 'Intercity', 'City to City', Icons.landscape, Colors.blue),
+          _buildRideTypeCard(
+            2,
+            'Intercity',
+            'City to City',
+            Icons.landscape,
+            Colors.blue,
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildRideTypeCard(int index, String title, String subtitle, IconData icon, Color iconColor) {
-    bool isSelected = _selectedRideType == index;
+  Widget _buildRideTypeCard(
+    int index,
+    String title,
+    String subtitle,
+    IconData icon,
+    Color iconColor,
+  ) {
+    final bool isSelected = _selectedRideType == index;
     return Expanded(
       child: GestureDetector(
         onTap: () {
           setState(() {
             _selectedRideType = index;
-            // Reset pool type to Single Day whenever switching to Carpooling
             if (index == 0) _selectedPoolType = 0;
           });
         },
@@ -175,11 +249,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   Icon(icon, color: iconColor, size: 16),
                   const SizedBox(width: 4),
-                  Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: _textColor)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: _textColor,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 4),
-              Text(subtitle, style: TextStyle(fontSize: 10, color: _labelColor)),
+              Text(
+                subtitle,
+                style: TextStyle(fontSize: 10, color: _labelColor),
+              ),
             ],
           ),
         ),
@@ -191,7 +275,10 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         children: [
           _buildPoolToggleItem(0, 'Single Day', Icons.calendar_today),
@@ -202,7 +289,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildPoolToggleItem(int index, String text, IconData icon) {
-    bool isSelected = _selectedPoolType == index;
+    final bool isSelected = _selectedPoolType == index;
     return Expanded(
       child: GestureDetector(
         onTap: () => setState(() => _selectedPoolType = index),
@@ -214,7 +301,11 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           child: Column(
             children: [
-              Icon(icon, size: 16, color: isSelected ? Colors.blue : Colors.grey),
+              Icon(
+                icon,
+                size: 16,
+                color: isSelected ? Colors.blue : Colors.grey,
+              ),
               const SizedBox(height: 4),
               Text(
                 text,
@@ -233,53 +324,43 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildVehicleSelection() {
-    // Intercity supports Car only.
     if (_selectedRideType == 2) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
-            _buildVehicleCard(
-              2,
-              'Car',
-              Icons.directions_car,
-              Colors.blue,
-            ),
+            _buildVehicleCard(2, 'Car', Icons.directions_car, Colors.blue),
           ],
         ),
       );
     }
 
-    // Carpooling and Ride Share support all vehicles.
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          _buildVehicleCard(
-            0, 'Bike', Icons.motorcycle, Colors.red,
-          ),
+          _buildVehicleCard(0, 'Bike', Icons.motorcycle, Colors.red),
           const SizedBox(width: 12),
-          _buildVehicleCard(
-            1, 'CNG', Icons.electric_rickshaw, Colors.green,
-          ),
+          _buildVehicleCard(1, 'CNG', Icons.electric_rickshaw, Colors.green),
           const SizedBox(width: 12),
-          _buildVehicleCard(
-            2, 'Car', Icons.directions_car, Colors.blue,
-          ),
+          _buildVehicleCard(2, 'Car', Icons.directions_car, Colors.blue),
         ],
       ),
     );
   }
 
-
-  Widget _buildVehicleCard(int index, String label, IconData icon, Color iconColor) {
-    bool isSelected = _selectedVehicle == index;
+  Widget _buildVehicleCard(
+    int index,
+    String label,
+    IconData icon,
+    Color iconColor,
+  ) {
+    final bool isSelected = _selectedVehicle == index;
     return Expanded(
       child: GestureDetector(
         onTap: () {
           setState(() {
             _selectedVehicle = index;
-            // ✅ Reset Women Only if user switches to Bike
             if (index == 0) _isWomenOnly = false;
           });
         },
@@ -298,7 +379,14 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Icon(icon, color: iconColor, size: 32),
               const SizedBox(height: 8),
-              Text(label, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: _textColor)),
+              Text(
+                label,
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                  color: _textColor,
+                ),
+              ),
             ],
           ),
         ),
@@ -310,7 +398,10 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         children: [
           const Text('👩‍🦰', style: TextStyle(fontSize: 24)),
@@ -319,8 +410,18 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Women Only', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: _textColor)),
-                Text('Trusted female co-riders', style: TextStyle(fontSize: 11, color: _labelColor)),
+                Text(
+                  'Women Only',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: _textColor,
+                  ),
+                ),
+                Text(
+                  'Trusted female co-riders',
+                  style: TextStyle(fontSize: 11, color: _labelColor),
+                ),
               ],
             ),
           ),
@@ -335,8 +436,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildRideForm() {
-    bool isCarpooling = _selectedRideType == 0;
-    bool isFullMonth = isCarpooling && _selectedPoolType == 1;
+    final bool isCarpooling = _selectedRideType == 0;
+    final bool isFullMonth = isCarpooling && _selectedPoolType == 1;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
@@ -344,21 +445,36 @@ class _HomeScreenState extends State<HomeScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, 5))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
               Icon(Icons.route, color: Colors.orange, size: 20),
-              const SizedBox(width: 6),
-              const Text('Find a ride now', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              SizedBox(width: 6),
+              Text(
+                'Find a ride now',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
             ],
           ),
           const SizedBox(height: 16),
-
-          const Text('PICKUP', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+          const Text(
+            'PICKUP',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: Colors.grey,
+            ),
+          ),
           const SizedBox(height: 6),
           _buildLocationInput(
             controller: _locController.pickupController,
@@ -367,8 +483,14 @@ class _HomeScreenState extends State<HomeScreen> {
             isPickup: true,
           ),
           const SizedBox(height: 16),
-
-          const Text('DROPOFF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+          const Text(
+            'DROPOFF',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: Colors.grey,
+            ),
+          ),
           const SizedBox(height: 6),
           _buildLocationInput(
             controller: _locController.dropoffController,
@@ -376,38 +498,132 @@ class _HomeScreenState extends State<HomeScreen> {
             dotColor: Colors.red,
             isPickup: false,
           ),
-
-          if (isCarpooling) ...[
+          if (isCarpooling && !isFullMonth) ...[
             const SizedBox(height: 16),
-            Text(
-              isFullMonth ? 'START DATE & TIME' : 'JOURNEY DATE & TIME',
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey),
+            const Text(
+              'COMMUTE DATE',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: Colors.grey,
+              ),
             ),
             const SizedBox(height: 6),
+            _buildDateTimeInput(
+              _formatDate(_startDate),
+              Icons.calendar_today,
+              onTap: () => _pickDate(isStart: true),
+            ),
+            const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(child: _buildDateTimeInput('29 - Nov - 2026', Icons.calendar_month)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'MORNING PICKUP',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _buildDateTimeInput(
+                        _formatTime(_morningPickupTime),
+                        Icons.wb_sunny_outlined,
+                        onTap: () => _pickTime(isMorning: true),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(width: 12),
-                Expanded(child: _buildDateTimeInput('08:30 AM', Icons.access_time)),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'EVENING PICKUP',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _buildDateTimeInput(
+                        _formatTime(_eveningPickupTime),
+                        Icons.nights_stay_outlined,
+                        onTap: () => _pickTime(isMorning: false),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ],
-
           if (isFullMonth) ...[
             const SizedBox(height: 16),
-            const Text('End DATE & TIME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.grey)),
+            const Text(
+              'START DATE & MORNING PICKUP',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: Colors.grey,
+              ),
+            ),
             const SizedBox(height: 6),
             Row(
               children: [
-                Expanded(child: _buildDateTimeInput('31 - Dec - 2026', Icons.calendar_month)),
+                Expanded(
+                  child: _buildDateTimeInput(
+                    _formatDate(_startDate),
+                    Icons.calendar_month,
+                    onTap: () => _pickDate(isStart: true),
+                  ),
+                ),
                 const SizedBox(width: 12),
-                Expanded(child: _buildDateTimeInput('06:00 PM', Icons.access_time)),
+                Expanded(
+                  child: _buildDateTimeInput(
+                    _formatTime(_morningPickupTime),
+                    Icons.wb_sunny_outlined,
+                    onTap: () => _pickTime(isMorning: true),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'END DATE & EVENING PICKUP',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: Colors.grey,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: _buildDateTimeInput(
+                    _formatDate(_endDate),
+                    Icons.calendar_month,
+                    onTap: () => _pickDate(isStart: false),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _buildDateTimeInput(
+                    _formatTime(_eveningPickupTime),
+                    Icons.nights_stay_outlined,
+                    onTap: () => _pickTime(isMorning: false),
+                  ),
+                ),
               ],
             ),
           ],
-
           const SizedBox(height: 20),
-
           SizedBox(
             width: double.infinity,
             height: 50,
@@ -415,11 +631,17 @@ class _HomeScreenState extends State<HomeScreen> {
               onPressed: () {},
               style: ElevatedButton.styleFrom(
                 backgroundColor: _greenColor,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               child: const Text(
                 'Search Ride',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
@@ -444,7 +666,6 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           Icon(Icons.circle, color: dotColor, size: 12),
           const SizedBox(width: 8),
-
           Expanded(
             child: TextField(
               controller: controller,
@@ -458,23 +679,26 @@ class _HomeScreenState extends State<HomeScreen> {
               onSubmitted: (value) {
                 if (value.isNotEmpty) {
                   _locController.searchQuery.value = value;
-                  Get.to(() => MapPickerScreen(
-                    isPickup: isPickup,
-                    controller: _locController,
-                  ));
+                  Get.to(
+                    () => MapPickerScreen(
+                      isPickup: isPickup,
+                      controller: _locController,
+                    ),
+                  );
                 }
               },
             ),
           ),
-
           IconButton(
             icon: const Icon(Icons.map, color: Colors.blueGrey),
             onPressed: () {
               _locController.searchQuery.value = controller.text;
-              Get.to(() => MapPickerScreen(
-                isPickup: isPickup,
-                controller: _locController,
-              ));
+              Get.to(
+                () => MapPickerScreen(
+                  isPickup: isPickup,
+                  controller: _locController,
+                ),
+              );
             },
           ),
         ],
@@ -482,16 +706,37 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildDateTimeInput(String text, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-      decoration: BoxDecoration(color: _bgColor, borderRadius: BorderRadius.circular(10)),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(text, style: TextStyle(color: _textColor, fontWeight: FontWeight.bold, fontSize: 13)),
-          Icon(icon, color: _labelColor, size: 18),
-        ],
+  Widget _buildDateTimeInput(
+    String text,
+    IconData icon, {
+    VoidCallback? onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        decoration: BoxDecoration(
+          color: _bgColor,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                text,
+                style: TextStyle(
+                  color: _textColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Icon(icon, color: _labelColor, size: 18),
+          ],
+        ),
       ),
     );
   }
