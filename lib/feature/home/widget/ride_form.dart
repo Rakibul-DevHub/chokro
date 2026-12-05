@@ -11,6 +11,9 @@ class RideForm extends StatelessWidget {
   final bool isCarpooling;
   final bool isFullMonth;
 
+  /// Shows a spinner on the Search button while the request is submitting.
+  final bool isLoading;
+
   final TextEditingController pickupController;
   final TextEditingController dropoffController;
   final void Function(bool isPickup) onMapPressed;
@@ -32,6 +35,7 @@ class RideForm extends StatelessWidget {
     super.key,
     required this.isCarpooling,
     required this.isFullMonth,
+    this.isLoading = false,
     required this.pickupController,
     required this.dropoffController,
     required this.onMapPressed,
@@ -209,7 +213,16 @@ class RideForm extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              child: const Text(
+              child: isLoading
+                  ? const SizedBox(
+                height: 22,
+                width: 22,
+                child: CircularProgressIndicator(
+                  color: Colors.white,
+                  strokeWidth: 2.5,
+                ),
+              )
+                  : const Text(
                 'Search Ride',
                 style: TextStyle(
                   fontSize: 16,
