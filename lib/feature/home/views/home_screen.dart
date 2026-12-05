@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../controller/location_controller.dart';
+import '../widget/ai_ride_agent_widget.dart';
 import 'map_picker_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -25,21 +27,49 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedRideType = 0;
   int _selectedVehicle = 0;
   bool _isWomenOnly = false;
-
-  // 0 = Single Day, 1 = Full Month
   int _selectedPoolType = 0;
 
-  // Office commute dates & pickup times (used for both Single Day and Full Month)
-  DateTime _startDate = DateTime(2026, 12, 5);
-  DateTime _endDate = DateTime(2027, 1, 4);
+  DateTime _startDate = DateUtils.dateOnly(DateTime.now());
+  DateTime _endDate =
+  DateUtils.dateOnly(DateTime.now().add(const Duration(days: 30)));
   TimeOfDay _morningPickupTime = const TimeOfDay(hour: 8, minute: 30);
   TimeOfDay _eveningPickupTime = const TimeOfDay(hour: 18, minute: 0);
 
-  final LocationController _locController = Get.put(LocationController());
+  // Lazy controllers: fall back to plain TextEditingControllers if the
+  // LocationController cannot be constructed (prevents white screen).
+  late final TextEditingController _pickupController;
+  late final TextEditingController _dropoffController;
+  LocationController? _locController;
 
-  String _formatDate(DateTime date) {
-    return DateFormat('dd - MMM - yyyy').format(date);
+  @override
+  void initState() {
+    super.initState();
+    _pickupController = TextEditingController();
+    _dropoffController = TextEditingController();
+
+    // Try to attach the shared LocationController. If it throws/hangs in its
+    // onInit, we keep the fallback controllers so the UI still renders.
+    try {
+      _locController = Get.put(LocationController());
+      _pickupController.text = _locController!.pickupController.text;
+      _dropoffController.text = _locController!.dropoffController.text;
+    } catch (_) {
+      _locController = null;
+    }
   }
+
+  @override
+  void dispose() {
+    // Do NOT dispose controllers we don't own — GetX owns LocationController.
+    if (_locController == null) {
+      _pickupController.dispose();
+      _dropoffController.dispose();
+    }
+    super.dispose();
+  }
+
+  String _formatDate(DateTime date) =>
+      DateFormat('dd - MMM - yyyy').format(date);
 
   String _formatTime(TimeOfDay time) {
     final now = DateTime.now();
@@ -48,25 +78,33 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pickDate({required bool isStart}) async {
+    final today = DateUtils.dateOnly(DateTime.now());
     final initial = isStart ? _startDate : _endDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial,
-      firstDate: DateTime(2024),
-      lastDate: DateTime(2030),
+      initialDate: initial.isBefore(today) ? today : initial,
+      firstDate: today,
+      lastDate: DateTime(2035, 12, 31),
     );
-    if (picked != null) {
-      setState(() {
-        if (isStart) {
-          _startDate = picked;
-          if (_endDate.isBefore(_startDate)) {
-            _endDate = _startDate.add(const Duration(days: 30));
-          }
-        } else {
-          _endDate = picked;
-        }
-      });
+    if (picked == null || !mounted) return;
+
+    if (!isStart && picked.isBefore(_startDate)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('End date cannot be before start date.')),
+      );
+      return;
     }
+
+    setState(() {
+      if (isStart) {
+        _startDate = picked;
+        if (_endDate.isBefore(_startDate)) {
+          _endDate = _startDate.add(const Duration(days: 30));
+        }
+      } else {
+        _endDate = picked;
+      }
+    });
   }
 
   Future<void> _pickTime({required bool isMorning}) async {
@@ -83,37 +121,124 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _applyAgentBookingJson(Map<String, dynamic> data) {
+    if (!mounted) return;
+
+    setState(() {
+      final rideType = data['ride_type']?.toString();
+      switch (rideType) {
+        case 'carpooling':
+          _selectedRideType = 0;
+          _selectedPoolType =
+          data['pool_type']?.toString() == 'full_month' ? 1 : 0;
+          break;
+        case 'ride_share':
+          _selectedRideType = 1;
+          _selectedPoolType = 0;
+          break;
+        case 'intercity':
+          _selectedRideType = 2;
+          _selectedPoolType = 0;
+          _selectedVehicle = 2;
+          _isWomenOnly = false;
+          break;
+      }
+
+      if (_selectedRideType != 2) {
+        switch (data['vehicle_type']?.toString()) {
+          case 'bike':
+            _selectedVehicle = 0;
+            break;
+          case 'cng':
+            _selectedVehicle = 1;
+            break;
+          case 'car':
+            _selectedVehicle = 2;
+            break;
+        }
+      }
+
+      _isWomenOnly = false;
+      if (_selectedRideType != 2 &&
+          (_selectedVehicle == 1 || _selectedVehicle == 2) &&
+          data['women_only'] == true) {
+        _isWomenOnly = true;
+      }
+
+      final pickup = data['pickup_location']?.toString();
+      if (pickup != null && pickup.trim().isNotEmpty) {
+        _pickupController.text = pickup.trim();
+        _locController?.pickupController.text = pickup.trim();
+      }
+
+      final dropoff = data['dropoff_location']?.toString();
+      if (dropoff != null && dropoff.trim().isNotEmpty) {
+        _dropoffController.text = dropoff.trim();
+        _locController?.dropoffController.text = dropoff.trim();
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bgColor,
-      body: SafeArea(
-        bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildHeader(),
-              const SizedBox(height: 16),
-              _buildRideTypes(),
-              const SizedBox(height: 16),
-              if (_selectedRideType == 0) ...[
-                _buildPoolTypeToggle(),
-                const SizedBox(height: 16),
-              ],
-              _buildVehicleSelection(),
-              const SizedBox(height: 16),
-              if (_selectedVehicle == 1 || _selectedVehicle == 2) ...[
-                _buildWomenOnlyToggle(),
-                const SizedBox(height: 16),
-              ],
-              _buildRideForm(),
-            ],
+    return Stack(
+      children: [
+        Scaffold(
+          backgroundColor: _bgColor,
+          body: SafeArea(
+            bottom: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _safeBuild(_buildHeader),
+                  const SizedBox(height: 16),
+                  _safeBuild(_buildRideTypes),
+                  const SizedBox(height: 16),
+                  if (_selectedRideType == 0) ...[
+                    _safeBuild(_buildPoolTypeToggle),
+                    const SizedBox(height: 16),
+                  ],
+                  _safeBuild(_buildVehicleSelection),
+                  const SizedBox(height: 16),
+                  if (_selectedVehicle == 1 || _selectedVehicle == 2) ...[
+                    _safeBuild(_buildWomenOnlyToggle),
+                    const SizedBox(height: 16),
+                  ],
+                  _safeBuild(_buildRideForm),
+                ],
+              ),
+            ),
           ),
         ),
-      ),
+        AiRideAgentWidget(
+          geminiApiKey: dotenv.isInitialized ? dotenv.env['GEMINI_API_KEY'] : null,
+          onBookingJsonReady: _applyAgentBookingJson,
+        ),
+      ],
     );
+  }
+
+  /// Wraps a builder method in try/catch so a single broken section cannot
+  /// blank out the entire screen. Shows a small red error strip instead.
+  Widget _safeBuild(Widget Function() builder) {
+    try {
+      return builder();
+    } catch (e) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFEBEE),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          'Render error: $e',
+          style: const TextStyle(color: Colors.red, fontSize: 11),
+        ),
+      );
+    }
   }
 
   Widget _buildHeader() {
@@ -162,10 +287,10 @@ class _HomeScreenState extends State<HomeScreen> {
           FutureBuilder<Map<String, dynamic>?>(
             future: user != null
                 ? Supabase.instance.client
-                      .from('users')
-                      .select('name')
-                      .eq('id', user.id)
-                      .maybeSingle()
+                .from('users')
+                .select('name')
+                .eq('id', user.id)
+                .maybeSingle()
                 : Future.value(null),
             builder: (context, snapshot) {
               String displayName = 'User';
@@ -217,12 +342,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildRideTypeCard(
-    int index,
-    String title,
-    String subtitle,
-    IconData icon,
-    Color iconColor,
-  ) {
+      int index,
+      String title,
+      String subtitle,
+      IconData icon,
+      Color iconColor,
+      ) {
     final bool isSelected = _selectedRideType == index;
     return Expanded(
       child: GestureDetector(
@@ -230,6 +355,10 @@ class _HomeScreenState extends State<HomeScreen> {
           setState(() {
             _selectedRideType = index;
             if (index == 0) _selectedPoolType = 0;
+            if (index == 2) {
+              _selectedVehicle = 2;
+              _isWomenOnly = false;
+            }
           });
         },
         child: Container(
@@ -350,11 +479,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildVehicleCard(
-    int index,
-    String label,
-    IconData icon,
-    Color iconColor,
-  ) {
+      int index,
+      String label,
+      IconData icon,
+      Color iconColor,
+      ) {
     final bool isSelected = _selectedVehicle == index;
     return Expanded(
       child: GestureDetector(
@@ -477,7 +606,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 6),
           _buildLocationInput(
-            controller: _locController.pickupController,
+            controller: _pickupController,
             hint: 'Select pickup location',
             dotColor: Colors.green,
             isPickup: true,
@@ -493,7 +622,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 6),
           _buildLocationInput(
-            controller: _locController.dropoffController,
+            controller: _dropoffController,
             hint: 'Select dropoff location',
             dotColor: Colors.red,
             isPickup: false,
@@ -677,12 +806,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
               ),
               onSubmitted: (value) {
-                if (value.isNotEmpty) {
-                  _locController.searchQuery.value = value;
+                if (value.isNotEmpty && _locController != null) {
+                  _locController!.searchQuery.value = value;
                   Get.to(
-                    () => MapPickerScreen(
+                        () => MapPickerScreen(
                       isPickup: isPickup,
-                      controller: _locController,
+                      controller: _locController!,
                     ),
                   );
                 }
@@ -692,13 +821,15 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             icon: const Icon(Icons.map, color: Colors.blueGrey),
             onPressed: () {
-              _locController.searchQuery.value = controller.text;
-              Get.to(
-                () => MapPickerScreen(
-                  isPickup: isPickup,
-                  controller: _locController,
-                ),
-              );
+              if (_locController != null) {
+                _locController!.searchQuery.value = controller.text;
+                Get.to(
+                      () => MapPickerScreen(
+                    isPickup: isPickup,
+                    controller: _locController!,
+                  ),
+                );
+              }
             },
           ),
         ],
@@ -707,10 +838,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildDateTimeInput(
-    String text,
-    IconData icon, {
-    VoidCallback? onTap,
-  }) {
+      String text,
+      IconData icon, {
+        VoidCallback? onTap,
+      }) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
