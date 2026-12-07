@@ -170,7 +170,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   // --------------------------------------------------
-  // AI AGENT PAYLOAD  →  FORM STATE
+  // AI AGENT PAYLOAD  →  FORM STATE  →  SEARCH
   // --------------------------------------------------
 
   Future<void> _applyAgentBookingJson(Map<String, dynamic> data) async {
@@ -192,6 +192,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final needsPickup = data['pickup_use_current_location'] == true;
     final needsDropoff = data['dropoff_use_current_location'] == true;
 
+    String? pickupResolveError;
+    String? dropoffResolveError;
+
     if (needsPickup || needsDropoff) {
       if (needsPickup) _pickupController.text = 'Finding your location…';
       if (needsDropoff) _dropoffController.text = 'Finding your location…';
@@ -200,33 +203,57 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
 
       if (address == null) {
-        // GPS failed. Leave the field empty so the user can retry, and
-        // show a persistent hint.
-        if (needsPickup) _pickupController.text = '';
-        if (needsDropoff) _dropoffController.text = '';
-        Get.snackbar(
-          'Location unavailable',
-          'Could not get your current location. '
-              'Please pick it on the map instead.',
-          backgroundColor: Colors.orange,
-          colorText: Colors.white,
-        );
-        return;
-      }
-
-      if (needsPickup) {
-        _pickupController.text = address;
-        _pickupController.selection = TextSelection.collapsed(
-          offset: _pickupController.text.length,
-        );
-      }
-      if (needsDropoff) {
-        _dropoffController.text = address;
-        _dropoffController.selection = TextSelection.collapsed(
-          offset: _dropoffController.text.length,
-        );
+        if (needsPickup) {
+          _pickupController.text = '';
+          pickupResolveError = 'Could not get your pickup location.';
+        }
+        if (needsDropoff) {
+          _dropoffController.text = '';
+          dropoffResolveError = 'Could not get your dropoff location.';
+        }
+      } else {
+        if (needsPickup) {
+          _pickupController.text = address;
+          _pickupController.selection = TextSelection.collapsed(
+            offset: _pickupController.text.length,
+          );
+        }
+        if (needsDropoff) {
+          _dropoffController.text = address;
+          _dropoffController.selection = TextSelection.collapsed(
+            offset: _dropoffController.text.length,
+          );
+        }
       }
     }
+
+    // 3. Auto-submit if requested. Never silently drop the booking.
+    if (data['auto_submit'] != true) return;
+
+    final pickup = _pickupController.text.trim();
+    final dropoff = _dropoffController.text.trim();
+
+    if (pickup.isEmpty || dropoff.isEmpty) {
+      // A required field is still missing (likely GPS failure).
+      final reason = pickupResolveError ?? dropoffResolveError;
+      Get.snackbar(
+        'Booking needs a location',
+        reason != null
+            ? '$reason Please pick it on the map, then tap Search Ride.'
+            : 'Please fill both pickup and dropoff before searching.',
+        backgroundColor: Colors.orange,
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+      return;
+    }
+
+    if (_controller.isSubmitting.value) {
+      // A manual submit is already in-flight; don't double-insert.
+      return;
+    }
+
+    _searchRide();
   }
 
   /// Resolves the device's current position to a human-readable address.
@@ -239,7 +266,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final loc = _locController;
     if (loc == null) return Future.value(null);
 
-    // Cached, usable address already present.
+    // Prefer a cached address, but only if it looks like a real one
+    // (not the default "Select your location" placeholder).
     if (_isUsableAddress(loc.currentAddress.value)) {
       return Future.value(loc.currentAddress.value);
     }
@@ -254,25 +282,30 @@ class _HomeScreenState extends State<HomeScreen> {
 
     late final Worker worker;
     late final Timer timeout;
+    var closed = false;
 
     void finish(String? result) {
-      if (completer.isCompleted) return;
-      completer.complete(result);
+      if (closed) return;
+      closed = true;
+      if (!completer.isCompleted) completer.complete(result);
       worker.dispose();
       timeout.cancel();
-      _pendingLocationResolve = null;
+      if (identical(_pendingLocationResolve, future)) {
+        _pendingLocationResolve = null;
+      }
     }
 
     worker = ever<String>(loc.currentAddress, (addr) {
       if (_isUsableAddress(addr)) finish(addr);
     });
 
+    // Give GPS + reverse geocoding up to 25 seconds.
     timeout = Timer(const Duration(seconds: 25), () => finish(null));
 
-    // Kick off GPS. Errors are swallowed; the timeout will resolve null.
     unawaited(
       loc.getCurrentLocation().catchError((Object e) {
         debugPrint('GPS resolve error: $e');
+        finish(null);
       }),
     );
 

@@ -114,11 +114,12 @@ class HomeController extends GetxController {
   /// Mirrors the JSON returned by AiRideAgentWidget into selection state.
   /// Pickup/dropoff text fields are handled by the screen.
   void applyAgentBookingJson(Map<String, dynamic> data) {
+    // 1. Ride type first — this drives everything below.
     switch (data['ride_type']?.toString()) {
       case 'carpooling':
         selectedRideType.value = 0;
         selectedPoolType.value =
-            data['pool_type']?.toString() == 'full_month' ? 1 : 0;
+        data['pool_type']?.toString() == 'full_month' ? 1 : 0;
         break;
       case 'ride_share':
         selectedRideType.value = 1;
@@ -127,12 +128,13 @@ class HomeController extends GetxController {
       case 'intercity':
         selectedRideType.value = 2;
         selectedPoolType.value = 0;
-        selectedVehicle.value = 2;
-        isWomenOnly.value = false;
         break;
     }
 
-    if (selectedRideType.value != 2) {
+    // 2. Vehicle. Intercity is always car; otherwise honour the AI.
+    if (selectedRideType.value == 2) {
+      selectedVehicle.value = 2;
+    } else {
       switch (data['vehicle_type']?.toString()) {
         case 'bike':
           selectedVehicle.value = 0;
@@ -146,12 +148,10 @@ class HomeController extends GetxController {
       }
     }
 
-    isWomenOnly.value = false;
-    if (selectedRideType.value != 2 &&
+    // 3. Women only — only valid for CNG/Car on non-intercity rides.
+    isWomenOnly.value = selectedRideType.value != 2 &&
         (selectedVehicle.value == 1 || selectedVehicle.value == 2) &&
-        data['women_only'] == true) {
-      isWomenOnly.value = true;
-    }
+        data['women_only'] == true;
   }
 
   // --------------------------------------------------
@@ -174,7 +174,15 @@ class HomeController extends GetxController {
 
     if (isSubmitting.value) return;
 
-    final user = Supabase.instance.client.auth.currentUser;
+    // Resolve the user *before* flipping the flag so a null user never
+    // leaves isSubmitting stuck.
+    User? user;
+    try {
+      user = Supabase.instance.client.auth.currentUser;
+    } catch (e) {
+      debugPrint('Auth lookup error: $e');
+    }
+
     if (user == null) {
       Get.snackbar(
         'Not Logged In',
@@ -190,8 +198,7 @@ class HomeController extends GetxController {
       final payload = <String, dynamic>{
         'user_id': user.id,
         'ride_type': rideTypeLabel,
-        'pool_type':
-            rideTypeLabel == 'carpooling' ? poolTypeLabel : null,
+        'pool_type': rideTypeLabel == 'carpooling' ? poolTypeLabel : null,
         'vehicle_type': vehicleTypeLabel,
         'women_only': isWomenOnly.value,
         'pickup_location': pickupText,
@@ -203,7 +210,12 @@ class HomeController extends GetxController {
         'status': 'searching',
       };
 
-      await Supabase.instance.client.from(_table).insert(payload);
+      debugPrint('Ride search payload: $payload');
+
+      final response =
+      await Supabase.instance.client.from(_table).insert(payload).select();
+
+      debugPrint('Ride search inserted: $response');
 
       Get.snackbar(
         'Ride Search Posted',
@@ -211,8 +223,8 @@ class HomeController extends GetxController {
         backgroundColor: const Color(0xFF22C55E),
         colorText: Colors.white,
       );
-    } catch (e) {
-      debugPrint('Ride search error: $e');
+    } catch (e, stack) {
+      debugPrint('Ride search error: $e\n$stack');
       Get.snackbar(
         'Search Failed',
         'Could not reach the server. Please try again.',
@@ -227,5 +239,5 @@ class HomeController extends GetxController {
   /// 'HH:mm' format for Postgres `time` columns.
   String _formatTimeForDb(TimeOfDay time) =>
       '${time.hour.toString().padLeft(2, '0')}:'
-      '${time.minute.toString().padLeft(2, '0')}';
+          '${time.minute.toString().padLeft(2, '0')}';
 }
