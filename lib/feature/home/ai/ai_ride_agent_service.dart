@@ -127,6 +127,19 @@ class AiRideAgentService {
     result['dropoff_location'] =
         cleanLocationName(result['dropoff_location']?.toString()) ??
             fallback['dropoff_location'];
+
+    // Current-location hints (see prompt).
+    result['pickup_use_current_location'] =
+        result['pickup_use_current_location'] == true;
+    result['dropoff_use_current_location'] =
+        result['dropoff_use_current_location'] == true;
+    if (result['pickup_use_current_location'] == true) {
+      result['pickup_location'] = null;
+    }
+    if (result['dropoff_use_current_location'] == true) {
+      result['dropoff_location'] = null;
+    }
+
     result['scheduled_time_iso'] ??= fallback['scheduled_time_iso'];
     result['start_after_minutes'] ??= fallback['start_after_minutes'];
     result['raw_transcript'] = transcript;
@@ -152,6 +165,15 @@ Intercity always uses car and pool_type null.
 For carpooling, pool_type is required if not stated.
 For ride_share, pool_type is null.
 women_only is true only when explicitly requested.
+
+CURRENT LOCATION:
+- If the user says "my location", "here", "current location",
+  "এখান থেকে", "আমার লোকেশন", "আমি যেখানে আছি", "এই জায়গা" for pickup,
+  set "pickup_use_current_location": true and leave pickup_location null.
+- Same for dropoff → "dropoff_use_current_location": true.
+- If the user gives a real place name, set the location string and set the
+  corresponding flag to false.
+
 Current local time: "${now.toIso8601String()}"
 Raw conversation:
 "$transcript"
@@ -165,6 +187,8 @@ Return valid JSON only:
  "vehicle_type":null,
  "pickup_location":null,
  "dropoff_location":null,
+ "pickup_use_current_location":false,
+ "dropoff_use_current_location":false,
  "start_after_minutes":null,
  "scheduled_time_iso":null,
  "women_only":false,
@@ -233,6 +257,40 @@ Return valid JSON only:
       if (bnMatch != null) {
         pickup ??= cleanLocationName(bnMatch.group(1));
         dropoff ??= cleanLocationName(bnMatch.group(2));
+      }
+    }
+
+    // ---- current-location detection (works offline) ----
+    bool pickupUsesCurrent = false;
+    bool dropoffUsesCurrent = false;
+
+    const currentPhrases = <String>[
+      // Bangla
+      'আমার লোকেশন', 'আমার অবস্থান', 'এখান থেকে', 'এখানে', 'এই জায়গা',
+      'আমি যেখানে', 'আমি এখন যেখানে', 'আমার বর্তমান',
+      // English / Banglish
+      'my location', 'current location', 'here', 'my place',
+      'amar location', 'amar lokation', 'ekhane', 'ekhan theke',
+      'ei jayga', 'ei jaygay', 'ami je khane', 'ami ekhon',
+    ];
+
+    bool hasPhrase(String text, List<String> phrases) =>
+        phrases.any((p) => text.contains(p));
+
+    if (hasPhrase(lower, currentPhrases)) {
+      final dIdx = lower.indexOf(' to ');
+      final phrasePos = currentPhrases
+          .map((p) => lower.indexOf(p))
+          .where((i) => i >= 0)
+          .fold<int>(1 << 30, (a, b) => a < b ? a : b);
+
+      // If "to <phrase>" appears, it's dropoff; otherwise pickup.
+      if (dIdx >= 0 && phrasePos > dIdx) {
+        dropoffUsesCurrent = true;
+        dropoff = null;
+      } else {
+        pickupUsesCurrent = true;
+        pickup = null;
       }
     }
 
@@ -312,6 +370,8 @@ Return valid JSON only:
       'vehicle_type': rideType == 'intercity' ? 'car' : vehicleType,
       'pickup_location': pickup,
       'dropoff_location': dropoff,
+      'pickup_use_current_location': pickupUsesCurrent,
+      'dropoff_use_current_location': dropoffUsesCurrent,
       'start_after_minutes': delayMinutes,
       'scheduled_time_iso': scheduledAt?.toIso8601String(),
       'women_only': lower.contains('women') ||
@@ -371,15 +431,12 @@ Return valid JSON only:
   ];
 
   static const _yesPhrases = <String>[
-    // Bangla (STT spellings vary: হ্যাঁ / হ্যা / হা / হাঁ ...)
-    'হ্যাঁ', 'হ্যা', 'হা', 'হাঁ', 'হ্যাঁ', 'জি', 'জ্বি', 'ঠিক', 'ঠিক আছে',
+    'হ্যাঁ', 'হ্যা', 'হা', 'হাঁ', 'জি', 'জ্বি', 'ঠিক', 'ঠিক আছে',
     'ঠিকাছে', 'সঠিক', 'সব ঠিক', 'ওকে', 'অকে', 'কনফার্ম', 'নিশ্চিত', 'আচ্ছা',
     'হুম', 'হয়', 'এগিয়ে যান', 'বুক করুন', 'বুক করো', 'বুক করে দিন',
     'বুক করে দাও', 'ঠিকই আছে',
-    // English
     'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'okey', 'sure', 'confirm',
     'confirmed', 'correct', 'right', 'done', 'proceed', 'go ahead', 'book it',
-    // Banglish
     'ha', 'haa', 'han', 'haan', 'hya', 'hyan', 'hae', 'hum', 'hmm', 'ji',
     'jii', 'accha', 'acha', 'hoy', 'thik', 'theek', 'thek', 'thik ase',
     'thik ache', 'thik achhe', 'thikase', 'thikache', 'sob thik', 'shob thik',
@@ -463,7 +520,8 @@ Return valid JSON only:
     final labels = List<String?>.filled(tokens.length, null);
 
     final entries = [..._lexicon]..sort((a, b) {
-      final byWords = b.phrase.split(' ').length - a.phrase.split(' ').length;
+      final byWords =
+          b.phrase.split(' ').length - a.phrase.split(' ').length;
       return byWords != 0 ? byWords : b.phrase.length - a.phrase.length;
     });
 
@@ -534,7 +592,7 @@ Return valid JSON only:
   List<String> _tokenize(String s) =>
       s.split(_splitter).where((t) => t.isNotEmpty).toList();
 
-  /// Joins decomposed Bangla letters into the standard single code points
+  /// Joins decomposed Bangla letters into standard single code points
   /// (ড + ় -> ড়, য + ় -> য়, ে + া -> ো) and strips ZWJ/ZWNJ.
   String _compose(String s) => s
       .replaceAll('\u09AF\u09BC', '\u09DF')
@@ -545,25 +603,16 @@ Return valid JSON only:
       .replaceAll('\u200C', '')
       .replaceAll('\u200D', '');
 
-  // Letters that speech-to-text routinely confuses share one symbol.
   static const Map<int, String> _phon = {
-    // ড ঢ ট ঠ ত থ দ ধ ৎ  (ride / right / ridh ...)
     0x09A1: 'T', 0x09A2: 'T', 0x099F: 'T', 0x09A0: 'T', 0x09A4: 'T',
     0x09A5: 'T', 0x09A6: 'T', 0x09A7: 'T', 0x09CE: 'T',
-    // র ড় ঢ়
     0x09B0: 'r', 0x09DC: 'r', 0x09DD: 'r',
-    // শ ষ স
     0x09B6: 's', 0x09B7: 's', 0x09B8: 's',
-    // ন ণ ঙ ং
     0x09A8: 'n', 0x09A3: 'n', 0x0999: 'n', 0x0982: 'n',
-    // জ য   |  য়
     0x099C: 'j', 0x09AF: 'j', 0x09DF: 'y',
-    // ব ভ
     0x09AC: 'b', 0x09AD: 'b',
-    // ক খ  গ ঘ  চ ছ  প ফ
     0x0995: 'k', 0x0996: 'k', 0x0997: 'g', 0x0998: 'g',
     0x099A: 'c', 0x099B: 'c', 0x09AA: 'p', 0x09AB: 'p',
-    // vowels: ই ঈ ি ী   উ ঊ ু ূ   আ া   অ ও ো ৌ   এ ে
     0x0987: 'i', 0x0988: 'i', 0x09BF: 'i', 0x09C0: 'i',
     0x0989: 'u', 0x098A: 'u', 0x09C1: 'u', 0x09C2: 'u',
     0x0986: 'a', 0x09BE: 'a',
@@ -572,7 +621,6 @@ Return valid JSON only:
     0x09B2: 'l', 0x09AE: 'm', 0x09B9: 'h',
   };
 
-  // Ignored marks: hasanta ্ , chandrabindu ঁ , nukta ় , visarga ঃ
   static const Set<int> _ignored = {0x09CD, 0x0981, 0x09BC, 0x0983};
 
   String _phoneticKey(String s) {
@@ -584,7 +632,6 @@ Return valid JSON only:
     return b.toString();
   }
 
-  // Common Bangla endings (-এ, -তে, -কে, -ের ...) in key form.
   static const _suffixes = {
     '', 'e', 'Te', 'ke', 'er', 'Ter', 'ye', 'y', 'r', 'Ta', 'Ti', 'Tai',
     'ie', 'ing', 's', 'Tay', 'ar',
@@ -607,7 +654,6 @@ Return valid JSON only:
     return false;
   }
 
-  /// All [start, end) token windows whose sound matches [phrase].
   List<(int, int)> _findSpans(List<String> keys, String phrase) {
     final pk = _phoneticKey(phrase.replaceAll(' ', ''));
     if (pk.isEmpty) return const [];
@@ -648,9 +694,6 @@ Return valid JSON only:
   // NORMALIZATION / CLEANUP
   // -----------------------------------------------------------------
 
-  /// Converts Bangla digits and number WORDS to digits.
-  /// Number words are converted only as whole words that are followed by a
-  /// time unit (so "বারিধারা" or "সাতার" are never damaged).
   String normalizeBanglaNumbers(String input) {
     const bnDigits = {
       '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4',
@@ -674,7 +717,6 @@ Return valid JSON only:
       ..sort((a, b) => b.length.compareTo(a.length));
     for (final k in keys) {
       final key = _compose(k);
-      // "একটা গাড়ি" means "a car", not "1 o'clock" -> no bare টা for এক.
       final unit = key == 'এক' ? unitNoBareTa : unitAll;
       output = output.replaceAllMapped(
         RegExp('(?<![\\u0980-\\u09FF])${RegExp.escape(key)}$unit'),
@@ -690,63 +732,14 @@ Return valid JSON only:
     if (value.isEmpty) return null;
 
     const stopWords = [
-      'আজকে',
-      'আজ',
-      'আগামীকাল',
-      'কালকে',
-      'কাল',
-      'সকাল',
-      'সকালে',
-      'দুপুর',
-      'দুপুরে',
-      'বিকাল',
-      'বিকালে',
-      'বিকেল',
-      'বিকেলে',
-      'সন্ধ্যা',
-      'সন্ধ্যায়',
-      'সন্ধ্যায়',
-      'রাত',
-      'রাতে',
-      'সময়',
-      'সময়',
-      'পরে',
-      'পর',
-      'মিনিট',
-      'ঘণ্টা',
-      'ঘন্টা',
-      'দিয়ে',
-      'দিয়ে',
-      'নিয়ে',
-      'নিয়ে',
-      'যাই',
-      'যাব',
-      'যাবো',
-      'যেতে',
-      'চাই',
-      'বুক',
-      'করো',
-      'করুন',
-      'দিন',
-      'দাও',
-      'আমি',
-      'in',
-      'after',
-      'at',
-      'today',
-      'tomorrow',
-      'morning',
-      'afternoon',
-      'evening',
-      'night',
-      'minutes',
-      'mins',
-      'hours',
-      'book',
-      'ride',
-      'go',
-      'to',
-      'from',
+      'আজকে', 'আজ', 'আগামীকাল', 'কালকে', 'কাল', 'সকাল', 'সকালে',
+      'দুপুর', 'দুপুরে', 'বিকাল', 'বিকালে', 'বিকেল', 'বিকেলে',
+      'সন্ধ্যা', 'সন্ধ্যায়', 'রাত', 'রাতে', 'সময়', 'পরে', 'পর',
+      'মিনিট', 'ঘণ্টা', 'ঘন্টা', 'দিয়ে', 'নিয়ে', 'যাই', 'যাব',
+      'যাবো', 'যেতে', 'চাই', 'বুক', 'করো', 'করুন', 'দিন', 'দাও',
+      'আমি', 'in', 'after', 'at', 'today', 'tomorrow', 'morning',
+      'afternoon', 'evening', 'night', 'minutes', 'mins', 'hours',
+      'book', 'ride', 'go', 'to', 'from',
     ];
 
     for (final word in stopWords) {
