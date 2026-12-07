@@ -167,12 +167,24 @@ For ride_share, pool_type is null.
 women_only is true only when explicitly requested.
 
 CURRENT LOCATION:
-- If the user says "my location", "here", "current location",
-  "এখান থেকে", "আমার লোকেশন", "আমি যেখানে আছি", "এই জায়গা" for pickup,
-  set "pickup_use_current_location": true and leave pickup_location null.
-- Same for dropoff → "dropoff_use_current_location": true.
-- If the user gives a real place name, set the location string and set the
-  corresponding flag to false.
+- The user can refer to their current position in many ways. If ANY of these
+  phrases appear (or anything meaning the same), set the matching flag true
+  and leave the corresponding location string null:
+    Bangla: "আমার লোকেশন", "আমার অবস্থান", "আমার বর্তমান লোকেশন",
+            "বর্তমান লোকেশন", "বর্তমান অবস্থান", "এখন যেখানে আছি",
+            "আমি যেখানে আছি", "আমি এখন যেখানে", "এই জায়গা", "এই জায়গা থেকে",
+            "এখান থেকে", "এখানে", "এই অবস্থানে"
+    English: "my location", "my current location", "current location",
+             "where I am", "right here", "this place", "this location"
+    Banglish: "amar location", "amar lokation", "amar obosthan",
+              "bortoman location", "ekhane", "ekhan theke",
+              "ei jayga", "ami je khane", "ami ekhon je khane"
+- Pickup case → "pickup_use_current_location": true, pickup_location: null.
+- Dropoff case → "dropoff_use_current_location": true, dropoff_location: null.
+- If the user gives a real place name, set the string and leave the flag false.
+- If both a string and the flag could apply, the flag wins and the string is
+  null. Never put "current location" / "আমার লোকেশন" (or similar) into the
+  pickup_location / dropoff_location strings.
 
 Current local time: "${now.toIso8601String()}"
 Raw conversation:
@@ -265,13 +277,27 @@ Return valid JSON only:
     bool dropoffUsesCurrent = false;
 
     const currentPhrases = <String>[
-      // Bangla
-      'আমার লোকেশন', 'আমার অবস্থান', 'এখান থেকে', 'এখানে', 'এই জায়গা',
-      'আমি যেখানে', 'আমি এখন যেখানে', 'আমার বর্তমান',
-      // English / Banglish
-      'my location', 'current location', 'here', 'my place',
-      'amar location', 'amar lokation', 'ekhane', 'ekhan theke',
-      'ei jayga', 'ei jaygay', 'ami je khane', 'ami ekhon',
+      // Bangla — "my location", "here", "where I am", "present location"
+      'আমার লোকেশন', 'আমার লোকেশান', 'আমার অবস্থান', 'আমার বর্তমান',
+      'আমার বর্তমান অবস্থান', 'আমার বর্তমান লোকেশন',
+      'বর্তমান লোকেশন', 'বর্তমান লোকেশান', 'বর্তমান অবস্থান',
+      'এখন যেখানে আছি', 'এখন যেখানে আছি সেখান', 'আমি যেখানে আছি',
+      'আমি এখন যেখানে', 'আমি এখন যেখানে আছি',
+      'এই জায়গা', 'এই জায়গায়', 'এই জায়গা থেকে', 'এই যায়গা',
+      'এখান থেকে', 'এখানে', 'এখানেই', 'এই অবস্থানে',
+      'উপরের লোকেশন', 'আমার কারেন্ট লোকেশন',
+      // English
+      'my location', 'my current location', 'my place', 'my position',
+      'current location', 'current position',
+      'where i am', 'where I am', 'i am here', 'i\'m here',
+      'right here', 'this place', 'this location',
+      // Banglish / phonetic
+      'amar location', 'amar lokation', 'amar lokashon',
+      'amar obosthan', 'amar bortoman', 'bortoman location',
+      'ekhane', 'ekhan theke', 'ekhanei',
+      'ei jayga', 'ei jaygay', 'ei jayga theke',
+      'ami je khane', 'ami ekhon je khane', 'ami ekhon je khane achi',
+      'ami ekhane', 'i am ekhane', 'current lokation',
     ];
 
     bool hasPhrase(String text, List<String> phrases) =>
@@ -541,8 +567,7 @@ Return valid JSON only:
     return _Analysis(tokens, labels);
   }
 
-  /// Rewrites misheard keywords with clean words for Gemini, e.g.
-  /// "রাইট শেয়ার মিরপুর থেকে" -> "ride share মিরপুর থেকে".
+  /// Rewrites misheard keywords with clean words for Gemini.
   String repairTranscript(String transcript) {
     final canon = _compose(normalizeBanglaNumbers(transcript));
     final lines = canon.split('\n');
