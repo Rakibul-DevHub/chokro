@@ -1,0 +1,302 @@
+Project Proposal for the Degree of Bachelor of Science
+
+                   E-Commerce
+
+             S.M.Sadib Rahman
+                   13502000512
+
+              Hosne Ara Mimma
+                   13502000556
+
+   Department of Computer Science and Engineering
+   Institute of Science, Trade and Technology(ISTT)
+
+                             Mirpur, Dhaka
+                             February, 2018
+Project Proposal for the Degree of Bachelor of Science
+
+                   E-Commerce
+
+             S.M.Sadib Rahman
+              Hosne Ara Mimma
+
+   Department of Computer Science and Engineering
+   Institute of Science, Trade and Technology(ISTT)
+
+                             Mirpur, Dhaka
+                             February, 2018
+                     E-Commerce
+
+                                         by
+
+                     S.M.Sadib Rahman
+                     Hosne Ara Mimma
+
+                                Supervised by
+
+                  S.K. Mamunur Rashid
+
+ Submitted to the Department of Computer Science and
+        Engineering of Institute of Science, Trade and
+        Technology(ISTT) in partial fulfillment of the
+
+     requirements for the degree of Bachelor of Science
+
+Project Evaluation Committee:
+SK. Mamunur Rashid . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+MD. Shahariar Sarkar . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+Kaniz Fatema . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+MD. Fahim Sikder . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . nothing
+                      Project Approval
+
+                                          S.M.Sadib Rahman
+                                          Hosne Ara Mimma
+                                    Project Title: E-Commerce
+
+We the undersigned, recommend that the project completed by the student listed
+above, in partial fulfillment of Bachelor of Science degree requirements, be accepted
+
+        by the Department of Computer Science and Engineering, Institute of
+                          Science, Trade and Technology for deposit.
+
+                                  Supervisor Approval
+
+                                      .............................
+                                   S.K. Mamunur Rashid
+Head Of the Department, Department of Computer Science and Engineering
+
+                                Departmental Approval
+
+                                      .............................
+                                   S.K. Mamunur Rashid
+Head Of the Department, Department of Computer Science and Engineering
+
+             Institute of Science, Trade and Technology(ISTT)
+                                       Mirpur, Dhaka
+Thesis for the B.Sc Engineering
+    Dedicated to our parents.
+                                                        Abstract
+
+Electronic Commerce is process of doing business through computer networks. A
+person sitting on his chair in front of a computer can access all the facilities of the
+Internet to buy or sell the products.
+
+    Unlike traditional commerce that is carried out physically with effort of a person
+to go get products, ecommerce has made it easier for human to reduce physical
+work and to save time. E-Commerce which was started in early 1990s has taken a
+great leap in the world of computers, but the fact that has hindered the growth of
+e-commerce is security. Security is the challenge facing e-commerce today there is
+still a lot of advancement made in the field of security.
+The main advantage of e-commerce over traditional commerce is the user can browse
+online shops, compare prices and order merchandise sitting at home on their PC.
+For increasing the use of e-commerce in developing countries the B2B e-commerce is
+implemented for improving access to global markets for firms in developing countries.
+For a developing country advancement in the field of e-commerce is essential. The
+research strategy shows the importance of the e-commerce in developing countries
+for business applications.
+
+                                                      i
+                                            Acknowledgment
+
+In this very special moment, first and foremost we would like to express our heartiest
+gratitude to the almighty God for allowing us to accomplish this B.Sc study suc-
+cessfully. we are really thankful for the enormous blessings that the Almighty has
+bestowed upon us not only during our study period but also throughout our life.
+
+    In achieving the gigantic goal, we have gone through the interactions with and
+help from other people, and would like to extend our deepest appreciation to those
+who have contributed to this dissertation itself in an essential way.
+
+    We would like to express our heartfelt thanks to all of you for being with us with
+immense support and care and to make this work success.
+
+                                                        S.M.Sadib Rahman, Hosne Ara Mimma.
+                                                                                          February, 2018
+
+                                                      ii
+                                        Table of Contents
+
+Abstract                                i
+
+Acknowledgment                          ii
+
+Chapter 1 Introduction                  1
+
+1.1 Project Background . . . . . . . . . . . . . . . . . . . . . . . . . . . 1
+
+1.2 Aims and Objectives . . . . . . . . . . . . . . . . . . . . . . . . . . 1
+
+1.3 Scope of the Project . . . . . . . . . . . . . . . . . . . . . . . . . . . 2
+
+Chapter 2 Motivation                    3
+
+Chapter 3 Related Works                 4
+
+Chapter 4 Feasibility Study             5
+
+Chapter 5 Requirement Analysis          6
+
+Chapter 6 Proposed Solution             7
+
+6.1 Methodology . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 7
+
+6.2 DFD . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 7
+
+6.3 ERD . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 7
+
+6.4 Use Case Diagram . . . . . . . . . . . . . . . . . . . . . . . . . . . . 7
+
+Chapter 7 Possible Outcome              8
+
+Chapter 8 Cost Estimate and Limitation  9
+
+                                iii
+Table of Contents     iv
+
+Chapter 9 Conclusion  10
+                                             List of Figures
+
+2.1 Demo Caption . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 3
+
+                                                 v
+                                              List of Tables
+
+3.1 Sample Table . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 4
+
+                                                 vi
+Chapter 1
+
+           Introduction
+
+1.1 Project Background
+
+In Bangladesh the economy is growing very fast and the buying pattern of the
+consumer has been changed.
+Internet based shopping is growing very fast rapidly
+throughout the world .In 2012 , US retail sale is
+320billion, increasedby18%f rompreviousyearandinternetnowinf luences50%of thetotalretailsales
+InBangladeshhavemorethan2500e-commercewebsiteand1milliondigitalbuyeroveralland50%of th
+commerceindustryisgrowingatarapidpaceinBangladesh.
+
+1.2 Aims and Objectives
+
+There are several aspects that lead to the take up of this project, my interest in the
+field of E-commerce being the main reason. The initiation of the project is based
+on the following considerations :
+
+    1 Make E-commerce a driving force of the economic growth of Bangladesh
+through improving the E-commerce sector.
+
+    2 To provide a common platform for discussing and exchanging views on business
+conditions and issues, both domestic and international, affecting companies or or-
+ganizations involved with E-commerce or online marketplaces through which trade
+is facilitated or commenced.
+
+    3 To project the positive and encouraging facts of E-commerce in Bangladesh to
+potential investors and entrepreneurs so as to facilitate and inspire faster grow of
+
+                                                      1
+1.3 SCOPE OF THE PROJECT  2
+
+the Industry.
+    4 To establish and promote contracts with foreign countries and International or
+
+foreign organization and Develop relations with them in order to chance business.
+    5 To provide a common platform for choosing and purchasing product and ser-
+
+vices (like food package, tourist package) of different Company and Brand by com-
+paring price.
+
+1.3 Scope of the Project
+
+Scope of E-Commerce is immense. But currently there are many competitors in the
+market which are not only for the shopping of electronic things or clothes or such
+but now many platforms have come up with the Services like online selling of food
+packages, tourist packages. So To survive in market one has to have many research
+to know the market deeply.
+
+    The dissertation is organized as follows:
+
+    · Chapter 1 Introduction.
+    · Chapter 2 Motivation.
+    · Chapter 3 Related Works.
+    · Chapter 4 Feasibility Study.
+    · Chapter 5 Requirement Analysis.
+    · Chapter 6 Proposed Solution.
+    · Chapter 7 Possible Outcome.
+    · Chapter 8 Cost Estimate and Limitation.
+    · Chapter 9 Conclusion.
+Chapter 2
+
+                                     Motivation
+
+           Figure 2.1: Demo Caption
+
+           3
+Chapter 3
+
+                                    Related Works
+
+           Table 3.1: Sample Table
+            Col1 Col2 Col3
+            Row1 Row1 Row1
+            Row2 Row2 Row2
+            Row3 Row3 Row3
+
+           4
+Chapter 4
+
+              Feasibility Study
+
+           5
+Chapter 5
+
+              Requirement Analysis
+
+           6
+Chapter 6                Proposed Solution
+
+6.1 Methodology
+6.2 DFD
+6.3 ERD
+6.4 Use Case Diagram
+
+                      7
+Chapter 7
+
+              Possible Outcome
+
+           8
+Chapter 8
+
+           Cost Estimate and Limitation
+
+           9
+Chapter 9
+
+               Conclusion
+
+In general, todays businesses must always strive to create the next best thing that
+consumers will want because consumers continue to desire their products, services
+etc. to continuously be better, faster, and cheaper. In this world of new technology,
+businesses need to accommodate to the new types of consumer needs and trends
+because it will prove to be vital to their business success and survival. E-commerce
+is continuously progressing and is becoming more and more important to businesses
+as technology continues to advance and is something that should be taken advantage
+of and implemented.
+
+    From the inception of the Internet and e-commerce, the possibilities have become
+endless for both businesses and consumers. Creating more opportunities for profit
+and advancements for businesses, while creating more options for consumers. How-
+ever, just like anything else, e-commerce has its disadvantages including consumer
+uncertainties, but nothing that can not be resolved or avoided by good decision-
+making and business practices.
+
+    There are several factors and variables that need to be considered and decided
+upon when starting an e-commerce business. Some of these include: types of e-
+commerce, marketing strategies, and countless more. If the correct methods and
+practices are followed, a business will prosper in an e-commerce setting with much
+success and profitability.
+
+           10
+

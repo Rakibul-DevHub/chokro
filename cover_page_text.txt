@@ -1,0 +1,17 @@
+Face Recognition Using Deep Neural
+                 Network
+
+                              By
+                       Asib Al Abani
+
+                         Sajia Afrin
+                              &
+
+                       Mahbub Alam
+
+      Project for the Degree of Bachelor of Science
+                                  in
+
+            Computer Science and Engineering
+             NATIONAL UNIVERSITY 2018
+
