@@ -296,13 +296,13 @@ class _RidesScreenState extends State<RidesScreen> {
       case 'matched':
         return const Color(0xFF3B82F6);
       case 'ongoing':
-        return const Color(0xFFF59E0B);
+        return Colors.deepOrange;
       case 'completed':
         return _greenColor;
       case 'cancelled':
         return const Color(0xFFEF4444);
       default:
-        return _greenColor; // searching
+        return const Color(0xFFF59E0B); // searching
     }
   }
 }
