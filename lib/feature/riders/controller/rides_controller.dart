@@ -1,7 +1,7 @@
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../model/ride_model.dart';
+import '../model/ride_request_model.dart';
 
 class RidesController extends GetxController {
   final _supabase = Supabase.instance.client;
@@ -48,17 +48,8 @@ class RidesController extends GetxController {
       // Update local state synchronously to avoid re-fetching
       final index = rides.indexWhere((r) => r.id == rideId);
       if (index != -1) {
-        rides[index] = RideRequest(
-          id: rides[index].id,
-          rideType: rides[index].rideType,
-          pickupLocation: rides[index].pickupLocation,
-          dropoffLocation: rides[index].dropoffLocation,
-          status: newStatus,
-          startDate: rides[index].startDate,
-          vehicleType: rides[index].vehicleType,
-          morningPickupTime: rides[index].morningPickupTime,
-        );
-        rides.refresh(); // Notify Obx to rebuild
+        rides[index] = rides[index].copyWith(status: newStatus);
+        rides.refresh();
       }
     } catch (e) {
       Get.snackbar('Update Failed', e.toString());

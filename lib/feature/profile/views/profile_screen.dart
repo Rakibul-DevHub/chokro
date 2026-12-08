@@ -248,8 +248,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         children: [
           _buildStatItem('35', 'Total Rides'),
           Container(height: 30, width: 1, color: Colors.grey.shade300),
-          _buildStatItem('TK 8480', 'Total Saved'),
-          Container(height: 30, width: 1, color: Colors.grey.shade300),
           _buildStatItem("4.9", 'Rating'),
         ],
       ),
