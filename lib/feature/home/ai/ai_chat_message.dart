@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 // enum AiRole { user, assistant }
 //
 // class AiChatMessage {
