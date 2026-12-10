@@ -58,9 +58,9 @@ class PrivacyPolicyScreen extends StatelessWidget {
               'We may update this Privacy Policy periodically to reflect new features, legal requirements, or operational changes. When we make significant updates, we will notify you through the app or via SMS/email. Your continued use of Chokro after any update constitutes acceptance of the revised policy.\n\n'
               '9. Contact Us\n'
               'If you have any questions, concerns, or data deletion requests regarding this Privacy Policy, please contact us at:\n'
-              '• Email: [Support Email]\n'
-              '• Phone: [Support Phone Number]\n'
-              '• Address: [Company Physical Address, e.g., Dhaka, Bangladesh]',
+              '• Email: support.chokro@chokro.com\n'
+              '• Phone: 01478523691\n'
+              '• Address: Mirpur, Dhaka, Bangladesh',
           style: TextStyle(fontSize: 14, height: 1.6, color: Color(0xFF1A1F36)),
         ),
       ),
@@ -130,9 +130,9 @@ class TermsOfServiceScreen extends StatelessWidget {
               'Chokro may revise these Terms at any time. Material updates will be communicated via in-app notification, SMS, or email. Continued use of the Platform after changes take effect constitutes your acceptance of the revised Terms.\n\n'
               '11. Contact Us\n'
               'For questions, complaints, or legal notices regarding these Terms, please contact us at:\n'
-              '• Email: [Support Email]\n'
-              '• Phone: [Support Phone Number]\n'
-              '• Address: [Company Physical Address, Dhaka, Bangladesh]',
+              '• Email: support.chokro@chokro.com\n'
+              '• Phone: 01478523691\n'
+              '• Address: Mirpur, Dhaka, Bangladesh',
 
           style: TextStyle(fontSize: 14, height: 1.6, color: Color(0xFF1A1F36)),
 
