@@ -8,9 +8,23 @@ import '../controller/location_controller.dart';
 ///
 /// Holds all booking-form state (ride type, vehicle, dates, times, ...) and
 /// posts the search request to Supabase when the user hits "Search Ride".
+///
+/// It also enforces "one active search per user": it pre-checks the
+/// `ride_requests` table on open, surfaces the active row for the UI banner,
+/// and catches the DB unique-violation (`23505`) as the race-condition
+/// safety net.
 class HomeController extends GetxController {
   /// Supabase table that stores posted ride searches.
   static const String _table = 'ride_requests';
+
+  /// Statuses that count as "already searching / in flight".
+  static const Set<String> _activeStatuses = {
+    'searching',
+    'matched',
+    'accepted',
+    'ongoing',
+    'in_progress',
+  };
 
   // --------------------------------------------------
   // SELECTION STATE
@@ -45,7 +59,28 @@ class HomeController extends GetxController {
   final isSubmitting = false.obs;
 
   // --------------------------------------------------
-  // LOCATION CONTROLLER ACCESS (lazy, safe fallback)
+  // ACTIVE-REQUEST AWARENESS
+  // --------------------------------------------------
+
+  /// Non-null when the user already has a row whose status is active.
+  final Rxn<Map<String, dynamic>> activeRequest =
+  Rxn<Map<String, dynamic>>();
+
+  /// True while the active-request query is in flight.
+  final isCheckingActive = false.obs;
+
+  // --------------------------------------------------
+  // LIFECYCLE
+  // --------------------------------------------------
+
+  @override
+  void onInit() {
+    super.onInit();
+    refreshActiveRequest();
+  }
+
+  // --------------------------------------------------
+  // LOCATION CONTROLLER ACCESS
   // --------------------------------------------------
 
   LocationController? get locController {
@@ -111,10 +146,7 @@ class HomeController extends GetxController {
   // AI AGENT PAYLOAD
   // --------------------------------------------------
 
-  /// Mirrors the JSON returned by AiRideAgentWidget into selection state.
-  /// Pickup/dropoff text fields are handled by the screen.
   void applyAgentBookingJson(Map<String, dynamic> data) {
-    // 1. Ride type first — this drives everything below.
     switch (data['ride_type']?.toString()) {
       case 'carpooling':
         selectedRideType.value = 0;
@@ -131,7 +163,6 @@ class HomeController extends GetxController {
         break;
     }
 
-    // 2. Vehicle. Intercity is always car; otherwise honour the AI.
     if (selectedRideType.value == 2) {
       selectedVehicle.value = 2;
     } else {
@@ -148,10 +179,44 @@ class HomeController extends GetxController {
       }
     }
 
-    // 3. Women only — only valid for CNG/Car on non-intercity rides.
     isWomenOnly.value = selectedRideType.value != 2 &&
         (selectedVehicle.value == 1 || selectedVehicle.value == 2) &&
         data['women_only'] == true;
+  }
+
+  // --------------------------------------------------
+  // ACTIVE-REQUEST CHECK
+  // --------------------------------------------------
+
+  Future<void> refreshActiveRequest() async {
+    User? user;
+    try {
+      user = Supabase.instance.client.auth.currentUser;
+    } catch (e) {
+      debugPrint('Auth lookup error in refreshActiveRequest: $e');
+    }
+    if (user == null) {
+      activeRequest.value = null;
+      return;
+    }
+
+    isCheckingActive.value = true;
+    try {
+      final row = await Supabase.instance.client
+          .from(_table)
+          .select()
+          .eq('user_id', user.id)
+          .inFilter('status', _activeStatuses.toList())
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      activeRequest.value = row;
+    } catch (e) {
+      debugPrint('Active request check failed: $e');
+      activeRequest.value = null;
+    } finally {
+      isCheckingActive.value = false;
+    }
   }
 
   // --------------------------------------------------
@@ -172,10 +237,8 @@ class HomeController extends GetxController {
       return;
     }
 
-    if (isSubmitting.value) return;
+    if (isSubmitting.value || isCheckingActive.value) return;
 
-    // Resolve the user *before* flipping the flag so a null user never
-    // leaves isSubmitting stuck.
     User? user;
     try {
       user = Supabase.instance.client.auth.currentUser;
@@ -191,6 +254,13 @@ class HomeController extends GetxController {
         colorText: Colors.white,
       );
       return;
+    }
+
+    await refreshActiveRequest();
+    if (activeRequest.value != null) {
+      final shouldProceed =
+      await _handleExistingActiveRequest(activeRequest.value!);
+      if (!shouldProceed) return;
     }
 
     isSubmitting.value = true;
@@ -216,6 +286,7 @@ class HomeController extends GetxController {
       await Supabase.instance.client.from(_table).insert(payload).select();
 
       debugPrint('Ride search inserted: $response');
+      await refreshActiveRequest();
 
       Get.snackbar(
         'Ride Search Posted',
@@ -223,6 +294,25 @@ class HomeController extends GetxController {
         backgroundColor: const Color(0xFF22C55E),
         colorText: Colors.white,
       );
+    } on PostgrestException catch (e) {
+      if (e.code == '23505') {
+        await refreshActiveRequest();
+        Get.snackbar(
+          'Already Searching',
+          'You already have an active ride search. '
+              'Cancel it from the banner above before posting another.',
+          backgroundColor: Colors.orange,
+          colorText: Colors.white,
+        );
+      } else {
+        debugPrint('Ride search insert failed: $e');
+        Get.snackbar(
+          'Search Failed',
+          'Could not reach the server. Please try again.',
+          backgroundColor: Colors.red,
+          colorText: Colors.white,
+        );
+      }
     } catch (e, stack) {
       debugPrint('Ride search error: $e\n$stack');
       Get.snackbar(
@@ -236,7 +326,115 @@ class HomeController extends GetxController {
     }
   }
 
-  /// 'HH:mm' format for Postgres `time` columns.
+  Future<bool> _handleExistingActiveRequest(
+      Map<String, dynamic> row) async {
+    final choice = await Get.dialog<String>(
+      AlertDialog(
+        title: const Text('You already have an active ride search'),
+        content: Text(
+          'Trip: ${row['pickup_location'] ?? '?'} → '
+              '${row['dropoff_location'] ?? '?'}\n'
+              'Status: ${row['status'] ?? 'searching'}\n\n'
+              'Cancel the existing search and start a new one?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(result: 'keep'),
+            child: const Text('Keep existing'),
+          ),
+          TextButton(
+            onPressed: () => Get.back(result: 'cancel'),
+            child: const Text('Cancel existing'),
+          ),
+        ],
+      ),
+      barrierDismissible: false,
+    );
+
+    if (choice != 'cancel') return false;
+    return cancelActiveRequest();
+  }
+
+  // --------------------------------------------------
+  // CANCEL ACTIVE REQUEST
+  // --------------------------------------------------
+
+  /// Marks the current active row as canceled.
+  ///
+  /// Returns `true` ONLY if the DB actually updated a row. This avoids the
+  /// "looks cancelled but wasn't" bug: Supabase Dart does not throw when
+  /// 0 rows match the update filter (e.g. RLS silent-deny), so we use
+  /// `.select()` and inspect the returned rows.
+  Future<bool> cancelActiveRequest() async {
+    final row = activeRequest.value;
+
+    if (row == null) {
+      debugPrint('cancelActiveRequest: no active row to cancel');
+      return false;
+    }
+
+    final id = row['id']?.toString();
+    if (id == null || id.isEmpty) {
+      debugPrint('cancelActiveRequest: row has no id — cannot cancel. '
+          'Row keys: ${row.keys.toList()}');
+      Get.snackbar(
+        'Cancel failed',
+        'Could not identify the ride. Please refresh and try again.',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return false;
+    }
+
+    try {
+      // `.select()` returns the updated rows. If RLS blocks the update,
+      // this is an empty list — the only reliable signal that it failed.
+      final updated = await Supabase.instance.client
+          .from(_table)
+          .update({'status': 'canceled'})
+          .eq('id', id)
+          .select();
+
+      if (updated.isEmpty) {
+        debugPrint('cancelActiveRequest: update matched 0 rows (id=$id). '
+            'Check RLS UPDATE policy on $_table.');
+        Get.snackbar(
+          'Cancel failed',
+          'Server did not allow the cancel. Please try again or contact support.',
+          backgroundColor: Colors.red,
+          colorText: Colors.white,
+        );
+        return false;
+      }
+
+      // Success: clear local cache and confirm server-side.
+      activeRequest.value = null;
+      await refreshActiveRequest();
+      return true;
+    } on PostgrestException catch (e) {
+      debugPrint(
+          'cancelActiveRequest PostgrestException: ${e.code} ${e.message}');
+      Get.snackbar(
+        'Cancel failed',
+        e.code == '42501'
+            ? 'Permission denied. Your account may not have update rights.'
+            : 'Could not cancel: ${e.message}',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return false;
+    } catch (e) {
+      debugPrint('cancelActiveRequest error: $e');
+      Get.snackbar(
+        'Cancel failed',
+        'Network error. Please try again.',
+        backgroundColor: Colors.red,
+        colorText: Colors.white,
+      );
+      return false;
+    }
+  }
+
   String _formatTimeForDb(TimeOfDay time) =>
       '${time.hour.toString().padLeft(2, '0')}:'
           '${time.minute.toString().padLeft(2, '0')}';
