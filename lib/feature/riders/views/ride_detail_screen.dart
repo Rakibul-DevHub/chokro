@@ -10,15 +10,36 @@ class RideDetailScreen extends StatelessWidget {
   static const _labelColor = Color(0xFF697386);
   static const _greenColor = Color(0xFF22C55E);
 
+  /// Single source of truth for status colors across the app.
+  /// (Called from `ActiveRideBanner` too.)
+  static Color statusColor(String status) {
+    switch (status) {
+      case 'matched':
+        return const Color(0xFF3B82F6);
+      case 'ongoing':
+        return Colors.deepOrange;
+      case 'completed':
+        return _greenColor;
+      case 'cancelled':
+      case 'canceled':
+        return const Color(0xFFEF4444);
+      default:
+        return const Color(0xFFF59E0B); // searching
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final badgeColor = statusColor(ride.status);
+
     return Scaffold(
       backgroundColor: _bgColor,
       appBar: AppBar(
         backgroundColor: _bgColor,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new, color: _textColor, size: 20),
+          icon: const Icon(Icons.arrow_back_ios_new,
+              color: _textColor, size: 20),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
@@ -36,7 +57,6 @@ class RideDetailScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header: type + status
               Row(
                 children: [
                   Expanded(
@@ -66,12 +86,11 @@ class RideDetailScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  _StatusBadge(status: ride.status),
+                  _StatusBadge(status: ride.status, color: badgeColor),
                 ],
               ),
               const SizedBox(height: 24),
 
-              // Route
               _sectionCard(
                 title: 'Route',
                 child: Column(
@@ -101,7 +120,6 @@ class RideDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
-              // Schedule
               _sectionCard(
                 title: 'Schedule',
                 child: Column(
@@ -112,27 +130,30 @@ class RideDetailScreen extends StatelessWidget {
                       _infoRow('End Date', _formatDate(ride.endDate!)),
                     ],
                     const SizedBox(height: 12),
-                    _infoRow('Morning Pickup', _formatTime(ride.morningPickupTime)),
+                    _infoRow(
+                        'Morning Pickup', _formatTime(ride.morningPickupTime)),
                     if (ride.eveningPickupTime != null) ...[
                       const SizedBox(height: 12),
-                      _infoRow('Evening Pickup', _formatTime(ride.eveningPickupTime)),
+                      _infoRow('Evening Pickup',
+                          _formatTime(ride.eveningPickupTime)),
                     ],
                   ],
                 ),
               ),
               const SizedBox(height: 16),
 
-              // Ride details
               _sectionCard(
                 title: 'Ride Details',
                 child: Column(
                   children: [
-                    _infoRow('Vehicle Type', ride.vehicleType?.toUpperCase() ?? 'Not set'),
+                    _infoRow('Vehicle Type',
+                        ride.vehicleType?.toUpperCase() ?? 'Not set'),
                     const SizedBox(height: 12),
                     _infoRow('Women Only', ride.womenOnly ? 'Yes' : 'No'),
                     if (ride.poolType != null) ...[
                       const SizedBox(height: 12),
-                      _infoRow('Pool Type', ride.poolType!.replaceAll('_', ' ')),
+                      _infoRow(
+                          'Pool Type', ride.poolType!.replaceAll('_', ' ')),
                     ],
                     if (ride.createdAt != null) ...[
                       const SizedBox(height: 12),
@@ -143,7 +164,6 @@ class RideDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
-              // Booking / IDs
               _sectionCard(
                 title: 'Booking',
                 child: Column(
@@ -269,7 +289,6 @@ class RideDetailScreen extends StatelessWidget {
 
   String _formatTime(String? raw) {
     if (raw == null || raw.isEmpty) return 'Not set';
-    // raw is 'HH:mm:ss' (Postgres time)
     final parts = raw.split(':');
     if (parts.length < 2) return raw;
     final hour = int.tryParse(parts[0]) ?? 0;
@@ -280,7 +299,6 @@ class RideDetailScreen extends StatelessWidget {
   }
 
   String _formatDate(String raw) {
-    // Handles 'YYYY-MM-DD' and full ISO timestamps.
     final dateOnly = raw.length >= 10 ? raw.substring(0, 10) : raw;
     final parsed = DateTime.tryParse(dateOnly);
     if (parsed == null) return raw;
@@ -294,29 +312,15 @@ class RideDetailScreen extends StatelessWidget {
 
 class _StatusBadge extends StatelessWidget {
   final String status;
-  const _StatusBadge({required this.status});
-
-  Color get _color {
-    switch (status) {
-      case 'matched':
-        return const Color(0xFF3B82F6);
-      case 'ongoing':
-        return const Color(0xFFF59E0B);
-      case 'completed':
-        return const Color(0xFF22C55E);
-      case 'cancelled':
-        return const Color(0xFFEF4444);
-      default:
-        return const Color(0xFF22C55E);
-    }
-  }
+  final Color color;
+  const _StatusBadge({required this.status, required this.color});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: _color,
+        color: color,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
