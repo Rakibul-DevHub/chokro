@@ -89,7 +89,7 @@ class _RidesScreenState extends State<RidesScreen> {
                       const Text('📋', style: TextStyle(fontSize: 20)),
                       const SizedBox(width: 8),
                       Text(
-                        'Upcoming Rides',
+                        'Rides History',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -123,14 +123,23 @@ class _RidesScreenState extends State<RidesScreen> {
 
   // Filter: 0 = All, 1 = Pooling, 2 = Ride Share
   List<RideRequest> _applyFilter(List<RideRequest> all) {
+    List<RideRequest> filteredList;
+
     switch (_selectedFilter) {
       case 1:
-        return all.where((r) => r.rideType == 'pooling').toList();
+        filteredList = all.where((r) => r.rideType == 'carpooling').toList();
+        break;
       case 2:
-        return all.where((r) => r.rideType == 'ride_share').toList();
+        filteredList = all.where((r) => r.rideType == 'ride_share').toList();
+        break;
       default:
-        return all;
+        filteredList = all.toList();
     }
+
+    // Sort by startDate descending (latest first)
+    filteredList.sort((a, b) => b.startDate.compareTo(a.startDate));
+
+    return filteredList;
   }
 
   Widget _buildStatCard(String value, String label) {
