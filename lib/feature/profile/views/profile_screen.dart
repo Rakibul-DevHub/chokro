@@ -26,133 +26,117 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   bool _pushNotifications = true;
 
+  // ✅ Access the AuthController which holds the instant secure cache
+  final AuthController _auth = Get.find<AuthController>();
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<Map<String, dynamic>?>(
-      future: _getUserProfile(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
-        }
+    return Scaffold(
+      backgroundColor: _bgColor,
+      body: SafeArea(
+        // ✅ OBX listens to the cachedUser map. No loading needed.
+        child: Obx(() {
+          final user = _auth.cachedUser;
 
-        final userData = snapshot.data;
-        String displayName = userData?['name'] ?? '';
-        String displayPhone = userData?['phone'] ?? Supabase.instance.client.auth.currentUser?.phone ?? 'No phone';
-        String displayNid = userData?['nid'] ?? '';
+          // If cache is empty (e.g., first ever load or no internet), we fallback gracefully
+          String displayName = user['name'] ?? 'User';
+          String displayPhone = user['phone'] ??
+              Supabase.instance.client.auth.currentUser?.phone ??
+              'No phone';
+          String displayNid = user['nid'] ?? '';
 
-        if (displayName.isEmpty) {
-          displayName = displayPhone.length >= 4 ? 'User ${displayPhone.substring(displayPhone.length - 4)}' : 'User';
-        }
+          return SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 30),
+            child: Column(
+              children: [
+                const SizedBox(height: 20),
+                _buildProfileHeader(displayName, displayPhone, displayNid),
+                const SizedBox(height: 24),
+                _buildStatsRow(),
+                const SizedBox(height: 24),
 
-        return Scaffold(
-          backgroundColor: _bgColor,
-          body: SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 30),
-              child: Column(
-                children: [
-                  const SizedBox(height: 20),
-                  // Passing name, phone, and nid to the header
-                  _buildProfileHeader(displayName, displayPhone, displayNid),
-                  const SizedBox(height: 24),
-                  _buildStatsRow(),
-                  const SizedBox(height: 24),
+                // --- ACCOUNT SETTINGS ---
+                _buildSectionTitle('Account Settings'),
+                _buildSettingsCard([
+                  _buildSettingsTile(
+                    Icons.person_outline,
+                    'Personal Information',
+                    'Name, phone, NID',
+                    onTap: () async {
+                      await Get.to(() => PersonalInformationScreen(
+                        currentName: displayName,
+                        currentPhone: displayPhone,
+                        currentNid: displayNid,
+                      ));
+                      // ✅ Refresh cache in background after returning
+                      _auth.refreshProfile();
+                    },
+                  ),
+                  _buildSettingsTile(
+                    Icons.account_balance_wallet_outlined,
+                    'Payment Methods',
+                    'bKash, Nagad, Cards',
+                    onTap: () => Get.to(() => const PaymentMethodsScreen()),
+                  ),
+                  _buildSettingsTile(
+                    Icons.location_on_outlined,
+                    'Saved Addresses',
+                    'Home, Office',
+                    onTap: () => Get.to(() => const SavedAddressesScreen()),
+                  ),
+                ]),
 
-                  // --- ACCOUNT SETTINGS ---
-                  _buildSectionTitle('Account Settings'),
-                  _buildSettingsCard([
-                    _buildSettingsTile(
-                      Icons.person_outline,
-                      'Personal Information',
-                      'Name, phone, NID',
-                      onTap: () async {
-                        await Get.to(() => PersonalInformationScreen(
-                          currentName: displayName,
-                          currentPhone: displayPhone,
-                          currentNid: displayNid,
-                        ));
-                        if (mounted) setState(() {});
-                      },
-                    ),
-                    _buildSettingsTile(
-                      Icons.account_balance_wallet_outlined,
-                      'Payment Methods',
-                      'bKash, Nagad, Cards',
-                      onTap: () => Get.to(() => const PaymentMethodsScreen()),
-                    ),
-                    _buildSettingsTile(
-                      Icons.location_on_outlined,
-                      'Saved Addresses',
-                      'Home, Office',
-                      onTap: () => Get.to(() => const SavedAddressesScreen()),
-                    ),
-                  ]),
+                const SizedBox(height: 24),
+                _buildSectionTitle('Preferences'),
+                _buildSettingsCard([
+                  _buildSwitchTile(
+                      Icons.notifications_none,
+                      'Push Notifications',
+                      _pushNotifications, (val) {
+                    setState(() => _pushNotifications = val);
+                  }),
+                ]),
 
-                  const SizedBox(height: 24),
-                  _buildSectionTitle('Preferences'),
-                  _buildSettingsCard([
-                    _buildSwitchTile(Icons.notifications_none, 'Push Notifications', _pushNotifications, (val) {
-                      setState(() => _pushNotifications = val);
-                    }),
-                  ]),
+                const SizedBox(height: 24),
+                _buildSectionTitle('Support & Legal'),
+                _buildSettingsCard([
+                  _buildSettingsTile(
+                    Icons.help_outline,
+                    'Help & Support',
+                    'FAQ, Contact Us',
+                    onTap: () => Get.to(() => const HelpSupportScreen()),
+                  ),
+                  _buildSettingsTile(
+                    Icons.shield_outlined,
+                    'Safety Center',
+                    'Emergency contacts',
+                    onTap: () => Get.to(() => const SafetyCenterScreen()),
+                  ),
+                  _buildSettingsTile(
+                    Icons.privacy_tip_outlined,
+                    'Privacy Policy',
+                    '',
+                    onTap: () => Get.to(() => const PrivacyPolicyScreen()),
+                  ),
+                  _buildSettingsTile(
+                    Icons.description_outlined,
+                    'Terms of Service',
+                    '',
+                    onTap: () => Get.to(() => const TermsOfServiceScreen()),
+                  ),
+                ]),
 
-                  const SizedBox(height: 24),
-                  _buildSectionTitle('Support & Legal'),
-                  _buildSettingsCard([
-                    _buildSettingsTile(
-                      Icons.help_outline,
-                      'Help & Support',
-                      'FAQ, Contact Us',
-                      onTap: () => Get.to(() => const HelpSupportScreen()),
-                    ),
-                    _buildSettingsTile(
-                      Icons.shield_outlined,
-                      'Safety Center',
-                      'Emergency contacts',
-                      onTap: () => Get.to(() => const SafetyCenterScreen()),
-                    ),
-                    _buildSettingsTile(
-                      Icons.privacy_tip_outlined,
-                      'Privacy Policy',
-                      '',
-                      onTap: () => Get.to(() => const PrivacyPolicyScreen()),
-                    ),
-                    _buildSettingsTile(
-                      Icons.description_outlined,
-                      'Terms of Service',
-                      '',
-                      onTap: () => Get.to(() => const TermsOfServiceScreen()),
-                    ),
-                  ]),
-
-                  const SizedBox(height: 32),
-                  _buildLogoutButton(),
-                  const SizedBox(height: 10),
-                  Text('Version 1.0.0', style: TextStyle(color: _labelColor, fontSize: 12)),
-                ],
-              ),
+                const SizedBox(height: 32),
+                _buildLogoutButton(),
+                const SizedBox(height: 10),
+                Text('Version 1.0.0',
+                    style: TextStyle(color: _labelColor, fontSize: 12)),
+              ],
             ),
-          ),
-        );
-      },
+          );
+        }),
+      ),
     );
-  }
-
-  Future<Map<String, dynamic>?> _getUserProfile() async {
-    final user = Supabase.instance.client.auth.currentUser;
-    if (user == null) return null;
-
-    try {
-      final response = await Supabase.instance.client
-          .from('users')
-          .select()
-          .eq('id', user.id)
-          .maybeSingle();
-      return response;
-    } catch (e) {
-      print('Error fetching profile: $e');
-      return null;
-    }
   }
 
   // --- WIDGET BUILDERS ---
@@ -168,18 +152,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
             shape: BoxShape.circle,
             border: Border.all(color: Colors.white, width: 4),
             boxShadow: [
-              BoxShadow(color: _greenColor.withOpacity(0.3), blurRadius: 15, offset: const Offset(0, 5)),
+              BoxShadow(
+                  color: _greenColor.withOpacity(0.3),
+                  blurRadius: 15,
+                  offset: const Offset(0, 5)),
             ],
           ),
           child: Center(
             child: Text(
               name.isNotEmpty ? name[0].toUpperCase() : 'U',
-              style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.bold),
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 40,
+                  fontWeight: FontWeight.bold),
             ),
           ),
         ),
         const SizedBox(height: 16),
-        Text(name, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: _textColor)),
+        Text(name,
+            style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: _textColor)),
         const SizedBox(height: 4),
         Text(phone, style: TextStyle(fontSize: 14, color: _labelColor)),
       ],
@@ -203,9 +197,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Expanded(
       child: Column(
         children: [
-          Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _textColor)),
+          Text(value,
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: _textColor)),
           const SizedBox(height: 4),
-          Text(label, style: TextStyle(fontSize: 11, color: _labelColor, fontWeight: FontWeight.w500)),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: _labelColor,
+                  fontWeight: FontWeight.w500)),
         ],
       ),
     );
@@ -218,7 +220,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         alignment: Alignment.centerLeft,
         child: Text(
           title,
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: _labelColor, letterSpacing: 0.5),
+          style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: _labelColor,
+              letterSpacing: 0.5),
         ),
       ),
     );
@@ -236,31 +242,43 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildSettingsTile(IconData icon, String title, String subtitle, {required VoidCallback onTap}) {
+  Widget _buildSettingsTile(IconData icon, String title, String subtitle,
+      {required VoidCallback onTap}) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: _lightGreenBg, borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(
+            color: _lightGreenBg, borderRadius: BorderRadius.circular(10)),
         child: Icon(icon, color: _greenColor, size: 20),
       ),
-      title: Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _textColor)),
-      subtitle: subtitle.isNotEmpty ? Text(subtitle, style: TextStyle(fontSize: 12, color: _labelColor)) : null,
+      title: Text(title,
+          style: TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w600, color: _textColor)),
+      subtitle: subtitle.isNotEmpty
+          ? Text(subtitle,
+          style: TextStyle(fontSize: 12, color: _labelColor))
+          : null,
       trailing: Icon(Icons.chevron_right, color: Colors.grey.shade400),
       onTap: onTap,
     );
   }
 
-  Widget _buildSwitchTile(IconData icon, String title, bool value, Function(bool) onChanged) {
+  Widget _buildSwitchTile(
+      IconData icon, String title, bool value, Function(bool) onChanged) {
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: _lightGreenBg, borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(
+            color: _lightGreenBg, borderRadius: BorderRadius.circular(10)),
         child: Icon(icon, color: _greenColor, size: 20),
       ),
-      title: Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _textColor)),
-      trailing: Switch(value: value, onChanged: onChanged, activeColor: _greenColor),
+      title: Text(title,
+          style: TextStyle(
+              fontSize: 15, fontWeight: FontWeight.w600, color: _textColor)),
+      trailing: Switch(
+          value: value, onChanged: onChanged, activeColor: _greenColor),
     );
   }
 
@@ -277,22 +295,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 title: const Text('Log Out'),
                 content: const Text('Are you sure you want to log out?'),
                 actions: [
-                  TextButton(onPressed: () => Get.back(result: false), child: const Text('Cancel')),
-                  TextButton(onPressed: () => Get.back(result: true), child: const Text('Logout', style: TextStyle(color: Colors.red))),
+                  TextButton(
+                      onPressed: () => Get.back(result: false),
+                      child: const Text('Cancel')),
+                  TextButton(
+                      onPressed: () => Get.back(result: true),
+                      child: const Text('Logout',
+                          style: TextStyle(color: Colors.red))),
                 ],
               ),
             );
             if (shouldLogout == true) {
-              final authController = Get.find<AuthController>();
-              await authController.logout();
+              await _auth.logout(); // ✅ Use the AuthController
             }
           },
           style: OutlinedButton.styleFrom(
             foregroundColor: Colors.red,
             side: const BorderSide(color: Colors.red),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12)),
           ),
-          child: const Text('Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          child: const Text('Log Out',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         ),
       ),
     );
