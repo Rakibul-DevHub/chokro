@@ -308,7 +308,7 @@ class _RidesScreenState extends State<RidesScreen> {
         return Colors.deepOrange;
       case 'completed':
         return _greenColor;
-      case 'cancelled':
+      case 'canceled':
         return const Color(0xFFEF4444);
       default:
         return const Color(0xFFF59E0B); // searching

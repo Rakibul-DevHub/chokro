@@ -6,6 +6,7 @@ import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
 import '../theme/home_theme.dart';
 import '../ai/ai_ride_agent_widget.dart';
+import '../widget/active_ride_banner.dart';
 import '../widget/pool_type_toggle.dart';
 import '../widget/ride_form.dart';
 import '../widget/ride_type_card.dart';
@@ -62,6 +63,12 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     _controller = Get.put(HomeController());
+
+    // Refresh the active-request banner when we return to this screen
+    // (e.g. after cancelling from the Rides tab).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _controller.refreshActiveRequest();
+    });
   }
 
   void _syncPickupToShared() {
@@ -229,6 +236,21 @@ class _HomeScreenState extends State<HomeScreen> {
     // 3. Auto-submit if requested. Never silently drop the booking.
     if (data['auto_submit'] != true) return;
 
+    // 3a. Respect an existing active search — don't fight it.
+    await _controller.refreshActiveRequest();
+    if (!mounted) return;
+
+    if (_controller.activeRequest.value != null) {
+      Get.snackbar(
+        'Active search exists',
+        'Cancel your current ride search before starting a new one.',
+        backgroundColor: Colors.orange,
+        colorText: Colors.white,
+        duration: const Duration(seconds: 5),
+      );
+      return;
+    }
+
     final pickup = _pickupController.text.trim();
     final dropoff = _dropoffController.text.trim();
 
@@ -326,6 +348,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
+
   // --------------------------------------------------
   // BUILD
   // --------------------------------------------------
@@ -347,6 +370,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   _controller.selectedVehicle.value == 1 ||
                       _controller.selectedVehicle.value == 2;
 
+              final active = _controller.activeRequest.value;
+
               return SingleChildScrollView(
                 padding: const EdgeInsets.only(bottom: 20),
                 child: Column(
@@ -354,6 +379,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     _safeBuild(() => const HomeHeader()),
                     const SizedBox(height: 16),
+                    if (active != null)
+                      ActiveRideBanner(
+                        row: active,
+                        onCancel: _controller.cancelActiveRequest,
+                      ),
                     _safeBuild(
                           () => Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -422,26 +452,38 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    _safeBuild(
-                          () => RideForm(
-                        isCarpooling: isCarpooling,
-                        isFullMonth: isFullMonth,
-                        isLoading: _controller.isSubmitting.value,
-                        pickupController: _pickupController,
-                        dropoffController: _dropoffController,
-                        onMapPressed: _openMapPicker,
-                        onLocationSubmitted: _onLocationSubmitted,
-                        startDate: _controller.startDate.value,
-                        endDate: _controller.endDate.value,
-                        morningPickupTime:
-                        _controller.morningPickupTime.value,
-                        eveningPickupTime:
-                        _controller.eveningPickupTime.value,
-                        onStartDateTap: () => _pickDate(isStart: true),
-                        onEndDateTap: () => _pickDate(isStart: false),
-                        onMorningTimeTap: () => _pickTime(isMorning: true),
-                        onEveningTimeTap: () => _pickTime(isMorning: false),
-                        onSearchPressed: _searchRide,
+                    // The whole form is inert while an active search exists.
+                    // The banner above tells the user how to clear it.
+                    Opacity(
+                      opacity: active != null ? 0.55 : 1.0,
+                      child: IgnorePointer(
+                        ignoring: active != null,
+                        child: _safeBuild(
+                              () => RideForm(
+                            isCarpooling: isCarpooling,
+                            isFullMonth: isFullMonth,
+                            isLoading: _controller.isSubmitting.value,
+                            pickupController: _pickupController,
+                            dropoffController: _dropoffController,
+                            onMapPressed: _openMapPicker,
+                            onLocationSubmitted: _onLocationSubmitted,
+                            startDate: _controller.startDate.value,
+                            endDate: _controller.endDate.value,
+                            morningPickupTime:
+                            _controller.morningPickupTime.value,
+                            eveningPickupTime:
+                            _controller.eveningPickupTime.value,
+                            onStartDateTap: () =>
+                                _pickDate(isStart: true),
+                            onEndDateTap: () =>
+                                _pickDate(isStart: false),
+                            onMorningTimeTap: () =>
+                                _pickTime(isMorning: true),
+                            onEveningTimeTap: () =>
+                                _pickTime(isMorning: false),
+                            onSearchPressed: _searchRide,
+                          ),
+                        ),
                       ),
                     ),
                   ],
