@@ -793,12 +793,12 @@
 //       ? ''
 //       : const JsonEncoder.withIndent('  ').convert(generatedJson.value);
 // }
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:get/get.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -861,7 +861,7 @@ class AiRideAgentController extends GetxController {
   final RxString statusText = 'Drag or tap to speak (BN / EN)'.obs;
   final RxnString lastSpeechError = RxnString();
 
-  final Rx<Offset> position = const Offset(280, 560).obs;
+  final Rx<Offset> position = const Offset(280, 380).obs;
   final RxList<stt.LocaleName> availableLocales = <stt.LocaleName>[].obs;
 
   bool _speechSessionActive = false;
@@ -876,6 +876,7 @@ class AiRideAgentController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    _initDefaultButtonPosition();
     _configureTts();
     initSpeech();
   }
@@ -885,6 +886,23 @@ class AiRideAgentController extends GetxController {
     _speech.stop();
     _tts.stop();
     super.onClose();
+  }
+
+  void _initDefaultButtonPosition() {
+    final view = WidgetsBinding.instance.platformDispatcher.views.first;
+    final logicalSize = view.physicalSize / view.devicePixelRatio;
+    final dx = (logicalSize.width - 76).clamp(16.0, (logicalSize.width - 76).clamp(16.0, double.infinity));
+    final dy = (logicalSize.height - 190).clamp(80.0, (logicalSize.height - 190).clamp(80.0, double.infinity));
+    position.value = Offset(dx, dy);
+  }
+
+  void updateButtonPosition(Offset nextPos, Size screenSize, {double buttonSize = 60}) {
+    final maxX = (screenSize.width - buttonSize - 12).clamp(12.0, double.infinity);
+    final maxY = (screenSize.height - buttonSize - 130).clamp(72.0, double.infinity);
+    position.value = Offset(
+      nextPos.dx.clamp(12.0, maxX),
+      nextPos.dy.clamp(72.0, maxY),
+    );
   }
 
   // -------------------- TTS --------------------
@@ -1129,7 +1147,6 @@ class AiRideAgentController extends GetxController {
       'ষাট': '60',
     };
 
-    // Sort longest first so multi-char words replace cleanly before shorter substrings
     final entries = numberWords.entries.toList()
       ..sort((a, b) => b.key.length.compareTo(a.key.length));
 
@@ -1137,7 +1154,6 @@ class AiRideAgentController extends GetxController {
       out = out.replaceAll(e.key, ' ${e.value} ');
     }
 
-    // Clean spaces between digits and suffixes like "10 টা" -> "10টা" or keep clean spacing
     out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
     return out;
   }
@@ -2154,7 +2170,6 @@ class AiRideAgentController extends GetxController {
       bookingData['excluded_days'] = values['excluded_days'];
     }
 
-    // Only set women_only from merge if explicitly true or if user already answered it
     if (_pendingField == 'women_only' && values['women_only'] != null) {
       bookingData['women_only'] = values['women_only'] == true;
     } else if (values['women_only'] == true) {
@@ -2326,6 +2341,7 @@ class AiRideAgentController extends GetxController {
     _awaitingFieldSelection = false;
     liveTranscript.value = '';
     statusText.value = 'Drag or tap to speak (BN / EN)';
+    _initDefaultButtonPosition();
   }
 
   String prettyJson() => generatedJson.value == null
