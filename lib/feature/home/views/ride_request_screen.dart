@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/services/ride_notification_service.dart';
 import '../../riders/model/ride_request_model.dart';
 import '../../riders/views/ride_detail_screen.dart';
+import '../../riders/widget/driver_info_card.dart';
 import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
 import '../services/fare_calculator.dart';
@@ -628,6 +629,11 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                     ),
                   ],
                   const SizedBox(height: 16),
+
+                  if (!isWaiting && DriverInfoCard.isDriverAssigned(_currentRide.status)) ...[
+                    DriverInfoCard(ride: _currentRide),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Route summary
                   Container(

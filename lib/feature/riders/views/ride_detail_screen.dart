@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../model/ride_request_model.dart';
+import '../widget/driver_info_card.dart';
 
 class RideDetailScreen extends StatefulWidget {
   final RideRequest ride;
@@ -174,6 +175,11 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                 ],
               ),
               const SizedBox(height: 24),
+
+              if (DriverInfoCard.isDriverAssigned(ride.status)) ...[
+                DriverInfoCard(ride: ride),
+                const SizedBox(height: 16),
+              ],
 
               _sectionCard(
                 title: 'Route',

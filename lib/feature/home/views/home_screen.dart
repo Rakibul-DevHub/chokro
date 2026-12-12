@@ -347,7 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             badgeText: 'SAVE 20%',
                             icon: Icons.eco,
                             iconColor: Colors.orange,
-                            isSelected: _controller.selectedRideType.value == 0,
+                            isSelected: false,
                             onTap: () {
                               _controller.selectRideType(0);
                               _openBookingScreen();
@@ -360,7 +360,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             badgeText: 'FASTEST',
                             icon: Icons.bolt,
                             iconColor: Colors.deepOrange,
-                            isSelected: _controller.selectedRideType.value == 1,
+                            isSelected: false,
                             onTap: () {
                               _controller.selectRideType(1);
                               _openBookingScreen();
@@ -373,7 +373,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             badgeText: 'HIGHWAY',
                             icon: Icons.landscape,
                             iconColor: Colors.blue,
-                            isSelected: _controller.selectedRideType.value == 2,
+                            isSelected: false,
                             onTap: () {
                               _controller.selectRideType(2);
                               _openBookingScreen();
