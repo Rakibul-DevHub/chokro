@@ -35,11 +35,21 @@ class AiRideAgentService {
   // GEMINI
   // -----------------------------------------------------------------
 
+  /// Extracts booking fields from [transcript].
+  ///
+  /// [currentState] is what the app already knows (so Gemini does not
+  /// re-ask or overwrite it), [lastQuestion] is the last thing the
+  /// assistant asked and [pendingField] is the field that question was
+  /// about. Together they let Gemini understand short replies such as
+  /// "মিরপুর ১০" or "বাইক".
   Future<Map<String, dynamic>> callGeminiForJson({
     required String transcript,
     required String apiKey,
     required String model,
-    Duration timeout = const Duration(seconds: 25),
+    Map<String, dynamic> currentState = const {},
+    String? lastQuestion,
+    String? pendingField,
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     final uri = Uri.https(
       'generativelanguage.googleapis.com',
@@ -48,27 +58,49 @@ class AiRideAgentService {
     );
 
     final now = DateTime.now();
-    final prompt = _buildPrompt(transcript, repairTranscript(transcript), now);
+    final userPrompt = _buildUserPrompt(
+      transcript: transcript,
+      repaired: repairTranscript(transcript),
+      now: now,
+      currentState: currentState,
+      lastQuestion: lastQuestion,
+      pendingField: pendingField,
+    );
 
-    final response = await http
+    Map<String, dynamic> buildBody({required bool withSchema}) => {
+      'systemInstruction': {
+        'parts': [
+          {'text': _systemPrompt},
+        ],
+      },
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {'text': userPrompt},
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'temperature': 0.0,
+        if (withSchema) 'responseSchema': _responseSchema,
+      },
+    };
+
+    Future<http.Response> post(Map<String, dynamic> body) => http
         .post(
       uri,
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {'text': prompt},
-            ],
-          },
-        ],
-        'generationConfig': {
-          'responseMimeType': 'application/json',
-          'temperature': 0.1,
-        },
-      }),
+      body: jsonEncode(body),
     )
         .timeout(timeout);
+
+    var response = await post(buildBody(withSchema: true));
+    // Some models reject responseSchema; retry once without it.
+    if (response.statusCode == 400) {
+      response = await post(buildBody(withSchema: false));
+    }
 
     if (response.statusCode != 200) {
       throw Exception('Gemini HTTP ${response.statusCode}: ${response.body}');
@@ -92,43 +124,80 @@ class AiRideAgentService {
       throw Exception('Invalid Gemini JSON response');
     }
 
+    return _postProcess(
+      parsed: Map<String, dynamic>.from(parsed),
+      transcript: transcript,
+      currentState: currentState,
+      now: now,
+    );
+  }
+
+  // -----------------------------------------------------------------
+  // GEMINI RESULT POST-PROCESSING
+  // -----------------------------------------------------------------
+
+  Map<String, dynamic> _postProcess({
+    required Map<String, dynamic> parsed,
+    required String transcript,
+    required Map<String, dynamic> currentState,
+    required DateTime now,
+  }) {
     final fallback = parseBookingCommand(transcript);
     final result = Map<String, dynamic>.from(parsed);
 
-    final rideType = result['ride_type'];
-    if (rideType != 'carpooling' &&
-        rideType != 'ride_share' &&
-        rideType != 'intercity') {
-      result['ride_type'] = fallback['ride_type'];
-    }
+    String? validRide(dynamic v) =>
+        (v == 'carpooling' || v == 'ride_share' || v == 'intercity')
+            ? v as String
+            : null;
+    String? validVehicle(dynamic v) =>
+        (v == 'bike' || v == 'cng' || v == 'car') ? v as String : null;
+    String? validPool(dynamic v) =>
+        (v == 'single_day' || v == 'full_month') ? v as String : null;
 
-    if (result['ride_type'] == 'intercity') {
+    final stateRide = validRide(currentState['ride_type']);
+    final stateVehicle = validVehicle(currentState['vehicle_type']);
+    final statePool = validPool(currentState['pool_type']);
+
+    // Local parser fills gaps only where the app does not already know
+    // the value, so a stray word can't overwrite confirmed data.
+    final ride = validRide(result['ride_type']) ??
+        (stateRide == null ? validRide(fallback['ride_type']) : null);
+    result['ride_type'] = ride;
+    final effectiveRide = ride ?? stateRide;
+
+    if (effectiveRide == 'intercity') {
       result['vehicle_type'] = 'car';
       result['pool_type'] = null;
     } else {
-      final vehicle = result['vehicle_type'];
-      if (!['bike', 'cng', 'car'].contains(vehicle)) {
-        result['vehicle_type'] = fallback['vehicle_type'];
-      }
-      if (result['ride_type'] == 'carpooling') {
-        if (!['single_day', 'full_month'].contains(result['pool_type'])) {
-          result['pool_type'] = fallback['pool_type'];
-        }
-      } else {
+      result['vehicle_type'] = validVehicle(result['vehicle_type']) ??
+          (stateVehicle == null
+              ? validVehicle(fallback['vehicle_type'])
+              : null);
+
+      if (effectiveRide == 'ride_share') {
         result['pool_type'] = null;
+      } else {
+        result['pool_type'] = validPool(result['pool_type']) ??
+            (statePool == null ? validPool(fallback['pool_type']) : null);
       }
     }
 
     result['intent'] = 'book_ride';
     result['women_only'] = result['women_only'] == true;
+
+    // Locations
+    final stateHasPickup = currentState['pickup_location'] != null ||
+        currentState['pickup_use_current_location'] == true;
+    final stateHasDropoff = currentState['dropoff_location'] != null ||
+        currentState['dropoff_use_current_location'] == true;
+
     result['pickup_location'] =
         cleanLocationName(result['pickup_location']?.toString()) ??
-            fallback['pickup_location'];
+            (stateHasPickup ? null : fallback['pickup_location']);
     result['dropoff_location'] =
         cleanLocationName(result['dropoff_location']?.toString()) ??
-            fallback['dropoff_location'];
+            (stateHasDropoff ? null : fallback['dropoff_location']);
 
-    // Current-location hints (see prompt).
     result['pickup_use_current_location'] =
         result['pickup_use_current_location'] == true;
     result['dropoff_use_current_location'] =
@@ -140,73 +209,355 @@ class AiRideAgentService {
       result['dropoff_location'] = null;
     }
 
-    result['scheduled_time_iso'] ??= fallback['scheduled_time_iso'];
-    result['start_after_minutes'] ??= fallback['start_after_minutes'];
-    result['raw_transcript'] = transcript;
+    // Time: PREFER Gemini (it handles "পরশু সকাল সাড়ে ৮টায়" etc.),
+    // fall back to the local regex parser only when Gemini gave nothing.
+    final aiIso = result['scheduled_time_iso']?.toString().trim() ?? '';
+    DateTime? aiAt = aiIso.isEmpty ? null : DateTime.tryParse(aiIso);
+    int? aiMinutes = _toInt(result['start_after_minutes']);
+    var aiLabel = result['schedule_time']?.toString().trim();
+    if (aiLabel != null && aiLabel.isEmpty) aiLabel = null;
 
+    final aiGaveRelative = aiMinutes != null && aiAt == null;
+
+    if (aiAt != null && aiMinutes == null) {
+      final diff = aiAt.difference(now).inMinutes;
+      if (diff > 0) aiMinutes = diff;
+    }
+    if (aiAt == null && aiMinutes != null) {
+      aiAt = now.add(Duration(minutes: aiMinutes));
+    }
+
+    final hasAiTime = aiAt != null || aiMinutes != null || aiLabel != null;
+
+    if (hasAiTime) {
+      result['schedule_time'] = aiLabel ??
+          (aiGaveRelative
+              ? '$aiMinutes মিনিট পর'
+              : (aiAt != null ? _clockLabel(aiAt) : null));
+      result['scheduled_time_iso'] = aiAt?.toIso8601String();
+      result['start_after_minutes'] = aiMinutes;
+    } else {
+      result['schedule_time'] = fallback['schedule_time'];
+      result['scheduled_time_iso'] = fallback['scheduled_time_iso'];
+      result['start_after_minutes'] = fallback['start_after_minutes'];
+    }
+
+    // Date: Gemini first, then the local parser. A relative time or "now"
+    // always means today. A bare clock time leaves the date null so the
+    // app asks for it.
+    String? date = _validIsoDate(result['schedule_date']?.toString());
+    date ??= _validIsoDate(fallback['schedule_date']?.toString());
+    final label = result['schedule_time']?.toString().trim().toLowerCase() ?? '';
+    final isNow = label == 'now' || label == 'এখন' || label == 'এখনই';
+    if (date == null && (result['start_after_minutes'] != null || isNow)) {
+      final at =
+          DateTime.tryParse(result['scheduled_time_iso']?.toString() ?? '') ??
+              now;
+      date = _isoDate(at);
+    }
+    result['schedule_date'] = date;
+
+    result['raw_transcript'] = transcript;
     return result;
   }
 
-  String _buildPrompt(String transcript, String repaired, DateTime now) => '''
-You are Chokro's Bangla, English and Banglish ride booking data extractor.
-The text comes from SPEECH-TO-TEXT, so words are often misheard. Resolve
-mishearings by SOUND, not by spelling. Known examples:
+  // -----------------------------------------------------------------
+  // DATE PARSING
+  // -----------------------------------------------------------------
+
+  static const Map<String, int> _monthNames = {
+    'জানুয়ারি': 1, 'জানুয়ারী': 1, 'january': 1, 'jan': 1,
+    'ফেব্রুয়ারি': 2, 'ফেব্রুয়ারী': 2, 'february': 2, 'feb': 2,
+    'মার্চ': 3, 'march': 3, 'mar': 3,
+    'এপ্রিল': 4, 'april': 4, 'apr': 4,
+    'মে': 5, 'may': 5,
+    'জুন': 6, 'june': 6, 'jun': 6,
+    'জুলাই': 7, 'july': 7, 'jul': 7,
+    'আগস্ট': 8, 'আগষ্ট': 8, 'august': 8, 'aug': 8,
+    'সেপ্টেম্বর': 9, 'september': 9, 'sept': 9, 'sep': 9,
+    'অক্টোবর': 10, 'october': 10, 'oct': 10,
+    'নভেম্বর': 11, 'november': 11, 'nov': 11,
+    'ডিসেম্বর': 12, 'december': 12, 'dec': 12,
+  };
+
+  /// Dart weekday numbers: Monday = 1 ... Sunday = 7.
+  static const Map<String, int> _weekdayNames = {
+    'সোমবার': 1, 'মঙ্গলবার': 2, 'বুধবার': 3, 'বৃহস্পতিবার': 4,
+    'শুক্রবার': 5, 'শনিবার': 6, 'রবিবার': 7,
+    'monday': 1, 'tuesday': 2, 'wednesday': 3, 'thursday': 4,
+    'friday': 5, 'saturday': 6, 'sunday': 7,
+  };
+
+  String _isoDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+          '${d.month.toString().padLeft(2, '0')}-'
+          '${d.day.toString().padLeft(2, '0')}';
+
+  String? _validIsoDate(String? s) {
+    if (s == null) return null;
+    final t = s.trim();
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(t)) return null;
+    final d = DateTime.tryParse(t);
+    if (d == null) return null;
+    return _isoDate(d) == t ? t : null;
+  }
+
+  /// Finds a day/date in free text and returns it as YYYY-MM-DD, or null.
+  /// Understands: আজ/today, কাল/আগামীকাল/tomorrow, পরশু, "৩ দিন পর",
+  /// weekdays (next occurrence), "১৫ ডিসেম্বর", "December 15", "15/12".
+  String? parseDateFromText(String text, {DateTime? now}) {
+    final d = _parseDateTime(text, now ?? DateTime.now());
+    return d == null ? null : _isoDate(d);
+  }
+
+  DateTime? _parseDateTime(String text, DateTime nowRaw) {
+    final today = DateTime(nowRaw.year, nowRaw.month, nowRaw.day);
+    final l = _compose(normalizeBanglaNumbers(text)).toLowerCase();
+    if (l.trim().isEmpty) return null;
+
+    DateTime? build(int y, int m, int d, {required bool explicitYear}) {
+      if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+      var dt = DateTime(y, m, d);
+      if (dt.month != m || dt.day != d) return null;
+      if (!explicitYear && dt.isBefore(today)) {
+        dt = DateTime(y + 1, m, d);
+        if (dt.month != m || dt.day != d) return null;
+      }
+      return dt;
+    }
+
+    final monthAlt = (_monthNames.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length)))
+        .map((k) => RegExp.escape(_compose(k)))
+        .join('|');
+    const monthSuffix = r'(?:র|ের|ে|এ|তে)?(?![a-zA-Z\u0980-\u09FF])';
+    const notTime =
+        r'(?![0-9]|\s*(?:টা|টার|টায়|am|pm|a\.m|p\.m|:))';
+
+    // "15 december", "১৫ই ডিসেম্বর", "15th of dec"
+    final dayMonth = RegExp(
+      r'(?<![0-9])(\d{1,2})\s*(?:ই|th|st|nd|rd|তারিখে?)?\s*(?:of\s+)?('
+      '$monthAlt'
+          ')$monthSuffix',
+    ).firstMatch(l);
+    if (dayMonth != null) {
+      final d = int.parse(dayMonth.group(1)!);
+      final m = _monthNames.entries
+          .firstWhere((e) => _compose(e.key) == dayMonth.group(2))
+          .value;
+      final r = build(today.year, m, d, explicitYear: false);
+      if (r != null) return r;
+    }
+
+    // "december 15"
+    final monthDay = RegExp('($monthAlt)$monthSuffix\\s*(\\d{1,2})$notTime')
+        .firstMatch(l);
+    if (monthDay != null) {
+      final m = _monthNames.entries
+          .firstWhere((e) => _compose(e.key) == monthDay.group(1))
+          .value;
+      final d = int.parse(monthDay.group(2)!);
+      final r = build(today.year, m, d, explicitYear: false);
+      if (r != null) return r;
+    }
+
+    // "15/12", "15/12/2026", "15-12-2026", "15.12.2026" (day/month order)
+    final slash = RegExp(
+      r'(?<![0-9:])(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?(?![0-9:])',
+    ).firstMatch(l);
+    final dashDot = RegExp(
+      r'(?<![0-9:])(\d{1,2})[\-.](\d{1,2})[\-.](\d{2,4})(?![0-9:])',
+    ).firstMatch(l);
+    final numeric = slash ?? dashDot;
+    if (numeric != null) {
+      final d = int.parse(numeric.group(1)!);
+      final m = int.parse(numeric.group(2)!);
+      final yRaw = numeric.group(3);
+      var y = today.year;
+      if (yRaw != null) {
+        y = int.parse(yRaw);
+        if (y < 100) y += 2000;
+      }
+      final r = build(y, m, d, explicitYear: yRaw != null);
+      if (r != null) return r;
+    }
+
+    // "3 দিন পর", "in 3 days"
+    final rel = RegExp(r'(\d{1,2})\s*দিন\s*(?:পর|পরে)').firstMatch(l) ??
+        RegExp(r'\bin\s+(\d{1,2})\s+days?\b').firstMatch(l);
+    if (rel != null) {
+      return today.add(Duration(days: int.parse(rel.group(1)!)));
+    }
+
+    if (l.contains('পরশু') || RegExp(r'day after tomorrow').hasMatch(l)) {
+      return today.add(const Duration(days: 2));
+    }
+
+    if (RegExp(
+      r'(?<![\u0980-\u09FF])(?:আগামীকাল|আগামী কাল|কালকে|কাল)(?![\u0980-\u09FF])|\btomorrow\b',
+    ).hasMatch(l)) {
+      return today.add(const Duration(days: 1));
+    }
+
+    if (RegExp(
+      r'(?<![\u0980-\u09FF])(?:আজকের|আজকে|আজ)(?![\u0980-\u09FF])|\btoday\b',
+    ).hasMatch(l)) {
+      return today;
+    }
+
+    // Weekday names -> next occurrence (never "today")
+    for (final e in _weekdayNames.entries) {
+      final key = RegExp.escape(_compose(e.key));
+      final isBn = RegExp(r'[\u0980-\u09FF]').hasMatch(e.key);
+      final re = isBn
+          ? RegExp('(?<![\\u0980-\\u09FF])$key(?:ে|এ)?(?![\\u0980-\\u09FF])')
+          : RegExp('\\b$key\\b');
+      if (re.hasMatch(l)) {
+        var diff = (e.value - today.weekday + 7) % 7;
+        if (diff == 0) diff = 7;
+        return today.add(Duration(days: diff));
+      }
+    }
+
+    return null;
+  }
+
+  int? _toInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.round();
+    return int.tryParse(v.toString().trim());
+  }
+
+  /// "4:30 pm" style label that downstream parsers understand.
+  String _clockLabel(DateTime d) {
+    final isPm = d.hour >= 12;
+    var h = d.hour % 12;
+    if (h == 0) h = 12;
+    final m = d.minute.toString().padLeft(2, '0');
+    return '$h:$m ${isPm ? 'pm' : 'am'}';
+  }
+
+  // -----------------------------------------------------------------
+  // GEMINI PROMPT + SCHEMA
+  // -----------------------------------------------------------------
+
+  static const Map<String, dynamic> _responseSchema = {
+    'type': 'OBJECT',
+    'properties': {
+      'ride_type': {
+        'type': 'STRING',
+        'enum': ['carpooling', 'ride_share', 'intercity'],
+        'nullable': true,
+      },
+      'pool_type': {
+        'type': 'STRING',
+        'enum': ['single_day', 'full_month'],
+        'nullable': true,
+      },
+      'vehicle_type': {
+        'type': 'STRING',
+        'enum': ['bike', 'cng', 'car'],
+        'nullable': true,
+      },
+      'pickup_location': {'type': 'STRING', 'nullable': true},
+      'dropoff_location': {'type': 'STRING', 'nullable': true},
+      'pickup_use_current_location': {'type': 'BOOLEAN'},
+      'dropoff_use_current_location': {'type': 'BOOLEAN'},
+      'women_only': {'type': 'BOOLEAN'},
+      'schedule_date': {'type': 'STRING', 'nullable': true},
+      'schedule_time': {'type': 'STRING', 'nullable': true},
+      'start_after_minutes': {'type': 'INTEGER', 'nullable': true},
+      'scheduled_time_iso': {'type': 'STRING', 'nullable': true},
+    },
+  };
+
+  static const String _systemPrompt = '''
+You extract ride-booking data for Chokro (Bangladesh) from Bangla, English
+and Banglish text produced by SPEECH-TO-TEXT. Words are often misheard:
+resolve mishearings by SOUND, not spelling.
+Known mishearings:
 - "রাইট শেয়ার", "রাইদ শেয়ার", "right share", "write share" = ride share
 - "কার পুল", "কার পুলিং", "car pool" = carpooling
 - "ইন্টার সিটি" = intercity
 - "বাইগ" = bike, "সি এন জি" = CNG, "গারি" = car
-Read the FULL conversation and merge all answers and corrections.
-Never invent or assume missing values. Return null for unknown values.
-Do not change place names; copy them as spoken.
-Allowed ride_type: carpooling, ride_share, intercity.
-Allowed vehicle_type: bike, cng, car.
-Allowed pool_type: single_day, full_month.
-Intercity always uses car and pool_type null.
-For carpooling, pool_type is required if not stated.
-For ride_share, pool_type is null.
-women_only is true only when explicitly requested.
 
-CURRENT LOCATION:
-- The user can refer to their current position in many ways. If ANY of these
-  phrases appear (or anything meaning the same), set the matching flag true
-  and leave the corresponding location string null:
-    Bangla: "আমার লোকেশন", "আমার অবস্থান", "আমার বর্তমান লোকেশন",
-            "বর্তমান লোকেশন", "বর্তমান অবস্থান", "এখন যেখানে আছি",
-            "আমি যেখানে আছি", "আমি এখন যেখানে", "এই জায়গা", "এই জায়গা থেকে",
-            "এখান থেকে", "এখানে", "এই অবস্থানে"
-    English: "my location", "my current location", "current location",
-             "where I am", "right here", "this place", "this location"
-    Banglish: "amar location", "amar lokation", "amar obosthan",
-              "bortoman location", "ekhane", "ekhan theke",
-              "ei jayga", "ami je khane", "ami ekhon je khane"
-- Pickup case → "pickup_use_current_location": true, pickup_location: null.
-- Dropoff case → "dropoff_use_current_location": true, dropoff_location: null.
-- If the user gives a real place name, set the string and leave the flag false.
-- If both a string and the flag could apply, the flag wins and the string is
-  null. Never put "current location" / "আমার লোকেশন" (or similar) into the
-  pickup_location / dropoff_location strings.
+CORE RULES
+- You receive the CURRENT BOOKING STATE, the LAST QUESTION asked and the
+  FIELD BEING ASKED. A short reply (e.g. "বাইক", "মিরপুর ১০", "বিকাল ৪টা")
+  almost always answers that field.
+- Return ONLY the fields the user's reply fills or changes. Use null (or
+  false for booleans) for everything else. Never repeat state values.
+- Never invent or assume missing values.
+- Copy place names exactly as spoken. Do not translate them.
+- ride_type: carpooling | ride_share | intercity.
+- vehicle_type: bike | cng | car. Intercity always means car.
+- pool_type: single_day | full_month. Only for carpooling, else null.
+- women_only is true ONLY when explicitly requested.
 
-Current local time: "${now.toIso8601String()}"
-Raw conversation:
-"$transcript"
-Conversation with keyword mishearings already repaired (trust this for ride/vehicle words):
-"$repaired"
-Return valid JSON only:
-{
- "intent":"book_ride",
- "ride_type":null,
- "pool_type":null,
- "vehicle_type":null,
- "pickup_location":null,
- "dropoff_location":null,
- "pickup_use_current_location":false,
- "dropoff_use_current_location":false,
- "start_after_minutes":null,
- "scheduled_time_iso":null,
- "women_only":false,
- "raw_transcript":null
-}
+DATE RULES
+- schedule_date is the day of the ride as YYYY-MM-DD.
+- Set it ONLY when the user said a day or date ("today", "আজ", "tomorrow",
+  "আগামীকাল", "পরশু", a weekday, "15 December", "১৫ ডিসেম্বর") or used
+  "now" / a relative time (then it is today's date).
+- If only a clock time was given with no day, return schedule_date null so
+  the app can ask for the date. Never assume today.
+
+TIME RULES
+- Never default a time. If none was said, return null for schedule_time,
+  start_after_minutes and scheduled_time_iso.
+- Relative ("in 10 minutes", "১০ মিনিট পর"): set start_after_minutes,
+  leave scheduled_time_iso null.
+- Absolute ("4 PM", "বিকাল ৪টা", "সাড়ে ৮টা"): set scheduled_time_iso using
+  the current local time given and the schedule_date (or today if no date
+  was said) and leave start_after_minutes null.
+- Also set schedule_time to a short phrase that includes ONLY the clock
+  time, e.g. "4:00 pm" or "8:30 am" (never put the date in it).
+- "now" / "এখন": schedule_date = today's date, schedule_time = "now",
+  everything else null.
+
+CURRENT LOCATION
+- If the user means their own position ("আমার লোকেশন", "এখান থেকে",
+  "এখানে", "my location", "right here", "ekhane", "amar location" ...),
+  set pickup_use_current_location or dropoff_use_current_location to true
+  and leave that location string null. The flag wins over the string.
+- Never put "current location" or similar into a location string.
+
+EXAMPLES
+State: {} | Reply: "মহাখালী থেকে গুলশান বাইকে আজ বিকাল ৪টায়"
+→ {"pickup_location":"মহাখালী","dropoff_location":"গুলশান","vehicle_type":"bike","schedule_time":"4:00 pm"}
+State: {"ride_type":"ride_share"} | Asked: vehicle | Reply: "সি এন জি"
+→ {"vehicle_type":"cng"}
+State: {"ride_type":"carpooling"} | Asked: pickup | Reply: "আমার লোকেশন থেকে"
+→ {"pickup_use_current_location":true}
+State: {} | Reply: "ami ekhane theke uttara jabo 10 minute pore"
+→ {"pickup_use_current_location":true,"dropoff_location":"uttara","start_after_minutes":10,"schedule_date":"<today's date>","schedule_time":"10 মিনিট পর"}
+State: {} | Reply: "আগামীকাল সকাল ৯টায় মিরপুর থেকে গুলশান"
+→ {"pickup_location":"মিরপুর","dropoff_location":"গুলশান","schedule_date":"<tomorrow's date>","schedule_time":"9:00 am"}
+State: {} | Reply: "১৫ ডিসেম্বর বিকাল ৫টা"
+→ {"schedule_date":"<that date>","schedule_time":"5:00 pm"}
+State: {} | Reply: "বিকাল ৪টায়" (no day said)
+→ {"schedule_time":"4:00 pm"}   (schedule_date stays null)
 ''';
+
+  String _buildUserPrompt({
+    required String transcript,
+    required String repaired,
+    required DateTime now,
+    required Map<String, dynamic> currentState,
+    required String? lastQuestion,
+    required String? pendingField,
+  }) {
+    return '''
+Current local time: "${now.toIso8601String()}"
+CURRENT BOOKING STATE (already collected): ${jsonEncode(currentState)}
+LAST QUESTION ASKED TO THE USER: "${lastQuestion ?? 'none (first message)'}"
+FIELD BEING ASKED: ${pendingField ?? 'none'}
+USER REPLY (raw): "$transcript"
+USER REPLY (keywords repaired, trust for ride/vehicle words): "$repaired"
+Return JSON with only the fields this reply fills or changes.
+''';
+  }
 
   // -----------------------------------------------------------------
   // LOCAL PARSER
@@ -217,7 +568,6 @@ Return valid JSON only:
     final lower = canon.toLowerCase();
     final analysis = _analyze(canon);
 
-    // ---- ride type (explicit words win over city-name guessing) ----
     String? rideType;
     if (analysis.has('ride:carpooling')) {
       rideType = 'carpooling';
@@ -228,7 +578,6 @@ Return valid JSON only:
       rideType = 'intercity';
     }
 
-    // ---- pool type ----
     String? poolType;
     if (analysis.has('pool:full_month')) {
       poolType = 'full_month';
@@ -236,8 +585,6 @@ Return valid JSON only:
       poolType = 'single_day';
     }
 
-    // ---- vehicle (carpool words are already claimed, so "কারপুল"
-    //      no longer counts as the vehicle "car") ----
     String? vehicleType;
     if (analysis.has('vehicle:bike')) {
       vehicleType = 'bike';
@@ -247,7 +594,6 @@ Return valid JSON only:
       vehicleType = 'car';
     }
 
-    // ---- locations: use only words NOT claimed as ride/vehicle keywords ----
     final locText = analysis.unclaimed.join(' ');
     String? pickup;
     String? dropoff;
@@ -272,12 +618,10 @@ Return valid JSON only:
       }
     }
 
-    // ---- current-location detection (works offline) ----
     bool pickupUsesCurrent = false;
     bool dropoffUsesCurrent = false;
 
     const currentPhrases = <String>[
-      // Bangla — "my location", "here", "where I am", "present location"
       'আমার লোকেশন', 'আমার লোকেশান', 'আমার অবস্থান', 'আমার বর্তমান',
       'আমার বর্তমান অবস্থান', 'আমার বর্তমান লোকেশন',
       'বর্তমান লোকেশন', 'বর্তমান লোকেশান', 'বর্তমান অবস্থান',
@@ -286,12 +630,10 @@ Return valid JSON only:
       'এই জায়গা', 'এই জায়গায়', 'এই জায়গা থেকে', 'এই যায়গা',
       'এখান থেকে', 'এখানে', 'এখানেই', 'এই অবস্থানে',
       'উপরের লোকেশন', 'আমার কারেন্ট লোকেশন',
-      // English
       'my location', 'my current location', 'my place', 'my position',
       'current location', 'current position',
       'where i am', 'where I am', 'i am here', 'i\'m here',
       'right here', 'this place', 'this location',
-      // Banglish / phonetic
       'amar location', 'amar lokation', 'amar lokashon',
       'amar obosthan', 'amar bortoman', 'bortoman location',
       'ekhane', 'ekhan theke', 'ekhanei',
@@ -310,7 +652,6 @@ Return valid JSON only:
           .where((i) => i >= 0)
           .fold<int>(1 << 30, (a, b) => a < b ? a : b);
 
-      // If "to <phrase>" appears, it's dropoff; otherwise pickup.
       if (dIdx >= 0 && phrasePos > dIdx) {
         dropoffUsesCurrent = true;
         dropoff = null;
@@ -320,10 +661,12 @@ Return valid JSON only:
       }
     }
 
-    // ---- time ----
     final now = DateTime.now();
     int? delayMinutes;
     DateTime? scheduledAt;
+    String? scheduleTimeRaw;
+    bool isRelative = false;
+    final explicitDate = _parseDateTime(lower, now);
 
     final relativeMinMatch = RegExp(
       r'(\d+(?:\.\d+)?)\s*(?:মিনিট|minute|minutes|min|mins)\s*(?:পর|পরে|in|after)?',
@@ -340,12 +683,16 @@ Return valid JSON only:
       if (minutes != null) {
         delayMinutes = minutes.round();
         scheduledAt = now.add(Duration(minutes: delayMinutes));
+        scheduleTimeRaw = relativeMinMatch.group(0)?.trim();
+        isRelative = true;
       }
     } else if (relativeHourMatch != null) {
       final hours = double.tryParse(relativeHourMatch.group(1)!);
       if (hours != null) {
         delayMinutes = (hours * 60).round();
         scheduledAt = now.add(Duration(minutes: delayMinutes));
+        scheduleTimeRaw = relativeHourMatch.group(0)?.trim();
+        isRelative = true;
       }
     } else {
       final clockMatch = RegExp(
@@ -375,7 +722,15 @@ Return valid JSON only:
 
         if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
           var targetDay = DateTime(now.year, now.month, now.day, hour, minute);
-          if (lower.contains('আগামীকাল') ||
+          if (explicitDate != null) {
+            targetDay = DateTime(
+              explicitDate.year,
+              explicitDate.month,
+              explicitDate.day,
+              hour,
+              minute,
+            );
+          } else if (lower.contains('আগামীকাল') ||
               lower.contains('কালকে') ||
               lower.contains('tomorrow')) {
             targetDay = targetDay.add(const Duration(days: 1));
@@ -385,8 +740,13 @@ Return valid JSON only:
           scheduledAt = targetDay;
           final difference = targetDay.difference(now).inMinutes;
           if (difference > 0) delayMinutes = difference;
+          scheduleTimeRaw = clockMatch.group(0)?.trim();
         }
       }
+    }
+
+    if (scheduleTimeRaw == null || scheduleTimeRaw.trim().isEmpty) {
+      scheduleTimeRaw = null;
     }
 
     return {
@@ -398,6 +758,10 @@ Return valid JSON only:
       'dropoff_location': dropoff,
       'pickup_use_current_location': pickupUsesCurrent,
       'dropoff_use_current_location': dropoffUsesCurrent,
+      'schedule_date': explicitDate != null
+          ? _isoDate(explicitDate)
+          : (isRelative && scheduledAt != null ? _isoDate(scheduledAt) : null),
+      'schedule_time': scheduleTimeRaw,
       'start_after_minutes': delayMinutes,
       'scheduled_time_iso': scheduledAt?.toIso8601String(),
       'women_only': lower.contains('women') ||
@@ -418,11 +782,9 @@ Return valid JSON only:
   }
 
   // -----------------------------------------------------------------
-  // YES / NO UNDERSTANDING (Bangla, English and Banglish)
+  // YES / NO UNDERSTANDING
   // -----------------------------------------------------------------
 
-  /// "হ্যাঁ সব ঠিক আছে", "Ha sob thik ase", "ji thik ache", "okay" -> yes
-  /// "না ভুল আছে", "thik na", "change koro" -> no
   ConfirmIntent interpretConfirmation(String text) {
     final canon = _compose(text.toLowerCase());
     final tokens = _tokenize(canon);
@@ -436,7 +798,6 @@ Return valid JSON only:
       return false;
     }
 
-    // "no problem" / "ভুল নেই" mean YES even though they contain a negative.
     if (any(_yesOverrides)) return ConfirmIntent.yes;
     if (any(_noPhrases)) return ConfirmIntent.no;
     if (any(_yesPhrases)) return ConfirmIntent.yes;
@@ -474,7 +835,6 @@ Return valid JSON only:
   // -----------------------------------------------------------------
 
   static const _lexicon = <_Entry>[
-    // ride types
     _Entry('ride', 'carpooling', 'car pool', 'carpool'),
     _Entry('ride', 'carpooling', 'carpool', 'carpool'),
     _Entry('ride', 'carpooling', 'carpooling', 'carpool'),
@@ -502,7 +862,6 @@ Return valid JSON only:
     _Entry('ride', 'intercity', 'ইন্টারসিটি', 'intercity'),
     _Entry('ride', 'intercity', 'ইন্টার সিটি', 'intercity'),
     _Entry('ride', 'intercity', 'আন্তঃজেলা', 'intercity'),
-    // pool type
     _Entry('pool', 'full_month', 'full month', 'full month'),
     _Entry('pool', 'full_month', 'month', 'month'),
     _Entry('pool', 'full_month', 'monthly', 'month'),
@@ -518,7 +877,6 @@ Return valid JSON only:
     _Entry('pool', 'single_day', 'একদিন', 'single day'),
     _Entry('pool', 'single_day', '1 দিন', 'single day'),
     _Entry('pool', 'single_day', 'দৈনিক', 'single day'),
-    // vehicles
     _Entry('vehicle', 'bike', 'bike', 'bike'),
     _Entry('vehicle', 'bike', 'motorcycle', 'bike'),
     _Entry('vehicle', 'bike', 'motor cycle', 'bike'),
@@ -537,9 +895,6 @@ Return valid JSON only:
     _Entry('vehicle', 'car', 'কার', 'car'),
   ];
 
-  /// Marks every ride / pool / vehicle keyword in [text], matching by SOUND.
-  /// Longest phrases claim their words first, so "কার পুল" is one carpool
-  /// keyword and never also the vehicle "car".
   _Analysis _analyze(String text) {
     final tokens = _tokenize(_compose(text.toLowerCase()));
     final keys = tokens.map(_phoneticKey).toList();
@@ -617,8 +972,6 @@ Return valid JSON only:
   List<String> _tokenize(String s) =>
       s.split(_splitter).where((t) => t.isNotEmpty).toList();
 
-  /// Joins decomposed Bangla letters into standard single code points
-  /// (ড + ় -> ড়, য + ় -> য়, ে + া -> ো) and strips ZWJ/ZWNJ.
   String _compose(String s) => s
       .replaceAll('\u09AF\u09BC', '\u09DF')
       .replaceAll('\u09A1\u09BC', '\u09DC')

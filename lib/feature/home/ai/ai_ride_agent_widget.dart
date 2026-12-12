@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
@@ -30,7 +32,6 @@ class AiRideAgentWidget extends StatelessWidget {
       tag: tag,
     );
 
-    // Re-register launcher every build so BuildContext stays fresh.
     Get.put<AiSheetLauncher>(
       _SheetLauncherImpl(context),
       tag: tag,
@@ -55,7 +56,6 @@ class _AiRideFab extends StatelessWidget {
     if (mq == null) return const SizedBox.shrink();
 
     const buttonSize = 62.0;
-    // Reserve room for the pulse animation so it cannot paint off-screen.
     const visualMargin = 18.0;
     final screenSize = mq.size;
     final topInset = mq.padding.top;
@@ -167,8 +167,6 @@ class _SheetLauncherImpl implements AiSheetLauncher {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      // Keep the conversation surface mounted while the user answers follow-up
-      // questions. It is dismissed only by an explicit navigation action.
       isDismissible: false,
       enableDrag: false,
       shape: const RoundedRectangleBorder(
@@ -183,7 +181,7 @@ class _SheetLauncherImpl implements AiSheetLauncher {
 }
 
 // =================================================================
-// BOTTOM SHEET (StatefulWidget — owns its TextEditingController)
+// BOTTOM SHEET
 // =================================================================
 
 class _AgentSheet extends StatefulWidget {
@@ -209,7 +207,6 @@ class _AgentSheetState extends State<_AgentSheet> {
   void initState() {
     super.initState();
     _textController = TextEditingController(text: c.liveTranscript.value);
-    // Auto-scroll the history as new messages arrive.
     ever(c.conversation, (_) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_historyScroll.hasClients) {
@@ -230,14 +227,9 @@ class _AgentSheetState extends State<_AgentSheet> {
     super.dispose();
   }
 
-  // ==============================================================
-  // BUILD
-  // ==============================================================
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Use a fixed fraction of the screen so the sheet cannot overflow.
     final media = MediaQuery.of(context);
     final sheetHeight = (media.size.height - media.viewInsets.bottom) * 0.88;
 
@@ -260,10 +252,6 @@ class _AgentSheetState extends State<_AgentSheet> {
     );
   }
 
-  // ==============================================================
-  // SECTIONS
-  // ==============================================================
-
   Widget _handleBar(ThemeData theme) {
     return Padding(
       padding: const EdgeInsets.only(top: 8, bottom: 4),
@@ -280,24 +268,29 @@ class _AgentSheetState extends State<_AgentSheet> {
 
   Widget _header(BuildContext context, ThemeData theme) {
     final isBn = c.selectedLocale.value == 'bn_BD';
+    final speaking = c.isSpeaking.value;
+    final listening = c.isListening.value;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 8, 12),
       child: Row(
         children: [
-          // Title avatar
           Container(
             width: 36,
             height: 36,
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 colors: [Color(0xFF16A34A), Color(0xFF22C55E)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
             ),
-            child: const Icon(Icons.auto_awesome,
-                color: Colors.white, size: 20),
+            child: const Icon(
+              Icons.auto_awesome,
+              color: Colors.white,
+              size: 20,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -314,25 +307,39 @@ class _AgentSheetState extends State<_AgentSheet> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  c.isListening.value
+                  listening
                       ? (isBn ? 'শুনছি…' : 'Listening…')
+                      : speaking
+                      ? (isBn ? 'বলছি…' : 'Speaking…')
                       : (isBn ? 'প্রস্তুত' : 'Ready'),
                   style: TextStyle(
                     fontSize: 11,
-                    color: c.isListening.value
+                    color: listening
                         ? Colors.red
+                        : speaking
+                        ? const Color(0xFF16A34A)
                         : theme.hintColor,
                   ),
                 ),
               ],
             ),
           ),
+          if (speaking)
+            IconButton(
+              tooltip: isBn ? 'ভয়েস বন্ধ করুন' : 'Stop speaking',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => unawaited(c.stopSpeaking()),
+              icon: const Icon(Icons.volume_off, size: 20),
+            ),
           _languagePill(isBn),
           const SizedBox(width: 4),
           IconButton(
             tooltip: isBn ? 'বন্ধ করুন' : 'Close',
             visualDensity: VisualDensity.compact,
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () {
+              unawaited(c.stopSpeaking());
+              Navigator.of(context).pop();
+            },
             icon: const Icon(Icons.close, size: 20),
           ),
         ],
@@ -420,7 +427,7 @@ class _AgentSheetState extends State<_AgentSheet> {
           if (c.conversation.isEmpty)
             _emptyState(theme)
           else
-            ...c.conversation.map((m) => _bubble(m, theme)).toList(),
+            ...c.conversation.map((m) => _bubble(m, theme)),
           if (c.isProcessing.value) _typingIndicator(theme),
           if (c.generatedJson.value != null) ...[
             const SizedBox(height: 12),
@@ -472,18 +479,16 @@ class _AgentSheetState extends State<_AgentSheet> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!isUser) ...[
-            CircleAvatar(
+            const CircleAvatar(
               radius: 13,
-              backgroundColor: const Color(0xFF22C55E),
-              child: const Icon(Icons.auto_awesome,
-                  size: 14, color: Colors.white),
+              backgroundColor: Color(0xFF22C55E),
+              child: Icon(Icons.auto_awesome, size: 14, color: Colors.white),
             ),
             const SizedBox(width: 6),
           ],
           Flexible(
             child: Container(
-              padding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
                 color: isUser
                     ? const Color(0xFFDCFCE7)
@@ -501,6 +506,16 @@ class _AgentSheetState extends State<_AgentSheet> {
               ),
             ),
           ),
+          if (!isUser) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: c.selectedLocale.value == 'bn_BD' ? 'শুনুন' : 'Listen',
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              onPressed: () => unawaited(c.speak(m.text)),
+              icon: const Icon(Icons.volume_up_outlined),
+            ),
+          ],
           if (isUser) ...[
             const SizedBox(width: 6),
             CircleAvatar(
@@ -519,23 +534,21 @@ class _AgentSheetState extends State<_AgentSheet> {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          CircleAvatar(
+          const CircleAvatar(
             radius: 13,
-            backgroundColor: const Color(0xFF22C55E),
-            child:
-            const Icon(Icons.auto_awesome, size: 14, color: Colors.white),
+            backgroundColor: Color(0xFF22C55E),
+            child: Icon(Icons.auto_awesome, size: 14, color: Colors.white),
           ),
           const SizedBox(width: 8),
           Container(
-            padding:
-            const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
             decoration: BoxDecoration(
               color: theme.colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Row(
+            child: const Row(
               mainAxisSize: MainAxisSize.min,
-              children: const [
+              children: [
                 SizedBox(
                   width: 12,
                   height: 12,
@@ -636,149 +649,87 @@ class _AgentSheetState extends State<_AgentSheet> {
 
   Widget _composer(BuildContext context, ThemeData theme) {
     final isBn = c.selectedLocale.value == 'bn_BD';
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(top: BorderSide(color: theme.dividerColor)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        12,
-        10,
-        12,
-        12 + MediaQuery.of(context).padding.bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (c.conversation.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  foregroundColor: theme.hintColor,
-                ),
-                onPressed: c.resetConversation,
-                icon: const Icon(Icons.refresh, size: 16),
-                label: Text(
-                  isBn ? 'নতুন কথোপকথন' : 'New conversation',
-                  style: const TextStyle(fontSize: 11.5),
-                ),
-              ),
-            ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Obx(() {
-                  // Keep the field synced with the pending transcript.
-                  // `liveTranscript` is cleared by the controller right
-                  // after a message is submitted, so the field empties on
-                  // send while the conversation history keeps the context.
-                  final t = c.liveTranscript.value;
-                  if (_textController.text != t) {
-                    _textController.value = TextEditingValue(
-                      text: t,
-                      selection: TextSelection.collapsed(offset: t.length),
-                    );
-                  }
-                  return TextField(
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
                     controller: _textController,
                     minLines: 1,
-                    maxLines: 3,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _sendCurrentInput(),
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
                     decoration: InputDecoration(
+                      hintText: isBn
+                          ? 'কমান্ড লিখুন বা মাইকে বলুন…'
+                          : 'Type a command or speak…',
                       isDense: true,
-                      hintText: c.isListening.value
-                          ? (isBn ? 'শুনছি…' : 'Listening…')
-                          : (isBn
-                          ? 'আপনার উত্তর লিখুন…'
-                          : 'Type your answer…'),
-                      prefixIcon: Icon(
-                        c.isListening.value ? Icons.mic : Icons.edit,
-                        size: 18,
-                        color: c.isListening.value ? Colors.red : null,
-                      ),
-                      filled: true,
-                      fillColor: theme.colorScheme.surfaceContainerHighest,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide.none,
-                      ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
                         vertical: 12,
                       ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                    ),
+                    onSubmitted: (v) async {
+                      final t = v.trim();
+                      if (t.isEmpty) return;
+                      _textController.clear();
+                      await c.buildBookingJsonFromText(t);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Obx(() {
+                  final listening = c.isListening.value;
+                  return IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: listening
+                          ? const Color(0xFFEF4444)
+                          : const Color(0xFF16A34A),
+                    ),
+                    onPressed: c.toggleListening,
+                    icon: Icon(
+                      listening ? Icons.stop : Icons.mic,
+                      color: Colors.white,
                     ),
                   );
                 }),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: isBn ? 'রিসেট' : 'Reset',
+                  onPressed: () {
+                    c.resetConversation();
+                    _textController.clear();
+                  },
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            if (c.liveTranscript.value.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '"${c.liveTranscript.value}"',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontStyle: FontStyle.italic,
+                      color: theme.hintColor,
+                    ),
+                  ),
+                ),
               ),
-              const SizedBox(width: 8),
-              _circleButton(
-                icon: c.isListening.value ? Icons.stop : Icons.mic,
-                background: c.isListening.value
-                    ? const Color(0xFFEF4444)
-                    : const Color(0xFF16A34A),
-                tooltip: c.isListening.value ? 'Stop' : 'Speak',
-                onTap: c.isProcessing.value
-                    ? null
-                    : () async {
-                  if (!c.isListening.value) {
-                    final t = _textController.text.trim();
-                    if (t.isNotEmpty) c.liveTranscript.value = t;
-                  }
-                  await c.toggleListening();
-                },
-              ),
-              const SizedBox(width: 8),
-              _circleButton(
-                icon: Icons.send,
-                background: const Color(0xFF22C55E),
-                tooltip: isBn ? 'উত্তর পাঠান' : 'Send',
-                onTap: c.isProcessing.value ? null : _sendCurrentInput,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _circleButton({
-    required IconData icon,
-    required Color background,
-    required String tooltip,
-    required VoidCallback? onTap,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: onTap == null ? Colors.grey.shade400 : background,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Icon(icon, color: Colors.white, size: 20),
-          ),
+          ],
         ),
       ),
     );
   }
-
-  Future<void> _sendCurrentInput() async {
-    final input = _textController.text.trim();
-    if (input.isEmpty || c.isProcessing.value) return;
-    // Hand the text to the controller; it clears `liveTranscript` itself
-    // right after appending to `conversation`. The Obx sync will then
-    // empty `_textController` on the next frame.
-    await c.buildBookingJsonFromText(input);
-  }
 }
-
-
-

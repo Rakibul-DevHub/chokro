@@ -6,7 +6,7 @@ import 'personal_information_screen.dart';
 import 'payment_methods_screen.dart';
 import 'saved_addresses_screen.dart';
 import 'help_support_screen.dart';
-import 'safety_center_screen.dart';
+import 'safety/safety_center_screen.dart';
 import 'legal_screens.dart';
 
 class ProfileScreen extends StatefulWidget {
