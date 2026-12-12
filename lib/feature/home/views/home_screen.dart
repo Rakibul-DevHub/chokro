@@ -2,18 +2,19 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../core/services/ride_notification_service.dart';
+import '../../../core/services/storage_service.dart';
+import '../../profile/views/saved_addresses_screen.dart';
+import '../ai/ai_ride_agent_widget.dart';
 import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
 import '../theme/home_theme.dart';
-import '../ai/ai_ride_agent_widget.dart';
 import '../widget/active_ride_banner.dart';
-import '../widget/pool_type_toggle.dart';
-import '../widget/ride_form.dart';
-import '../widget/ride_type_card.dart';
-import '../widget/vehicle_selection.dart';
-import '../widget/women_only_toggle.dart';
 import '../widget/home_header.dart';
-import 'map_picker_screen.dart';
+import '../widget/ride_type_card.dart';
+import 'ride_booking_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Function(int)? onTabChange;
@@ -26,141 +27,54 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late final HomeController _controller;
-
-  late final TextEditingController _pickupController;
-  late final TextEditingController _dropoffController;
-
   LocationController? _locController;
 
   Future<String?>? _pendingLocationResolve;
+  List<Map<String, dynamic>> _savedPlaces = const [];
 
   @override
   void initState() {
     super.initState();
 
-    _pickupController = TextEditingController();
-    _dropoffController = TextEditingController();
+    _controller = Get.put(HomeController());
 
     try {
       _locController = Get.put(LocationController());
-
-      _pickupController.text = _locController!.pickupController.text;
-      _dropoffController.text = _locController!.dropoffController.text;
-
-      _pickupController.addListener(_syncPickupToShared);
-      _dropoffController.addListener(_syncDropoffToShared);
     } catch (_) {
       _locController = null;
     }
 
-    _controller = Get.put(HomeController());
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _controller.refreshActiveRequest();
+      if (mounted) {
+        RideNotificationService.instance.requestPermission();
+        _controller.refreshActiveRequest();
+        _loadSavedPlaces();
+      }
     });
   }
 
-  void _syncPickupToShared() {
-    final shared = _locController?.pickupController;
-    if (shared != null && shared.text != _pickupController.text) {
-      shared.text = _pickupController.text;
-    }
-  }
+  Future<void> _loadSavedPlaces() async {
+    String userId = 'guest';
+    try {
+      userId = Supabase.instance.client.auth.currentUser?.id ?? 'guest';
+    } catch (_) {}
 
-  void _syncDropoffToShared() {
-    final shared = _locController?.dropoffController;
-    if (shared != null && shared.text != _dropoffController.text) {
-      shared.text = _dropoffController.text;
-    }
-  }
-
-  @override
-  void dispose() {
-    _pickupController.removeListener(_syncPickupToShared);
-    _dropoffController.removeListener(_syncDropoffToShared);
-    _pickupController.dispose();
-    _dropoffController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickDate({required bool isStart}) async {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final initial =
-    isStart ? _controller.startDate.value : _controller.endDate.value;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial.isBefore(today) ? today : initial,
-      firstDate: today,
-      lastDate: DateTime(2035, 12, 31),
-    );
-    if (picked == null || !mounted) return;
-
-    if (!isStart && picked.isBefore(_controller.startDate.value)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('End date cannot be before start date.')),
-      );
-      return;
-    }
-
-    if (isStart) {
-      _controller.setStartDate(picked);
-    } else {
-      _controller.setEndDate(picked);
-    }
-  }
-
-  Future<void> _pickTime({required bool isMorning}) async {
-    final initial = isMorning
-        ? (_controller.morningPickupTime.value ??
-        const TimeOfDay(hour: 8, minute: 0))
-        : (_controller.eveningPickupTime.value ??
-        const TimeOfDay(hour: 18, minute: 0));
-
-    final picked =
-    await showTimePicker(context: context, initialTime: initial);
-
-    if (isMorning) {
-      _controller.setMorningPickupTime(picked);
-    } else {
-      _controller.setEveningPickupTime(picked);
-    }
-  }
-
-  Future<void> _openMapPicker(bool isPickup) async {
-    final loc = _locController;
-    if (loc == null) return;
-
-    final textController =
-    isPickup ? _pickupController : _dropoffController;
-
-    loc.searchQuery.value = textController.text;
-
-    final result = await Get.to<String>(
-          () => MapPickerScreen(
-        isPickup: isPickup,
-        controller: loc,
-      ),
-    );
-
+    final stored = await StorageService.getSavedAddresses(userId);
     if (!mounted) return;
 
-    if (result != null && result.trim().isNotEmpty) {
-      textController.text = result;
-      textController.selection = TextSelection.collapsed(
-        offset: textController.text.length,
-      );
+    setState(() {
+      _savedPlaces = (stored ?? const [])
+          .where((e) => (e['address']?.toString().trim() ?? '').isNotEmpty)
+          .toList();
+    });
+  }
+
+  Future<void> _openBookingScreen({String? initialDropoff}) async {
+    await Get.to(() => RideBookingScreen(initialDropoff: initialDropoff));
+    if (mounted) {
+      _controller.refreshActiveRequest();
+      _loadSavedPlaces();
     }
-  }
-
-  void _onLocationSubmitted(bool isPickup, String value) {
-    if (value.isNotEmpty) _openMapPicker(isPickup);
-  }
-
-  void _searchRide() {
-    _controller.searchRide(
-      _pickupController.text,
-      _dropoffController.text,
-    );
   }
 
   Future<void> _applyAgentBookingJson(Map<String, dynamic> data) async {
@@ -168,13 +82,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _controller.applyAgentBookingJson(data);
 
+    final loc = _locController;
     final pickupText = data['pickup_location']?.toString();
-    if (pickupText != null && pickupText.trim().isNotEmpty) {
-      _pickupController.text = pickupText.trim();
+    if (loc != null && pickupText != null && pickupText.trim().isNotEmpty) {
+      loc.pickupController.text = pickupText.trim();
     }
     final dropoffText = data['dropoff_location']?.toString();
-    if (dropoffText != null && dropoffText.trim().isNotEmpty) {
-      _dropoffController.text = dropoffText.trim();
+    if (loc != null && dropoffText != null && dropoffText.trim().isNotEmpty) {
+      loc.dropoffController.text = dropoffText.trim();
     }
 
     final needsPickup = data['pickup_use_current_location'] == true;
@@ -183,39 +98,32 @@ class _HomeScreenState extends State<HomeScreen> {
     String? pickupResolveError;
     String? dropoffResolveError;
 
-    if (needsPickup || needsDropoff) {
-      if (needsPickup) _pickupController.text = 'Finding your location…';
-      if (needsDropoff) _dropoffController.text = 'Finding your location…';
+    if ((needsPickup || needsDropoff) && loc != null) {
+      if (needsPickup) loc.pickupController.text = 'Finding your location…';
+      if (needsDropoff) loc.dropoffController.text = 'Finding your location…';
 
       final address = await _resolveCurrentLocationAddress();
       if (!mounted) return;
 
       if (address == null) {
         if (needsPickup) {
-          _pickupController.text = '';
+          loc.pickupController.text = '';
           pickupResolveError = 'Could not get your pickup location.';
         }
         if (needsDropoff) {
-          _dropoffController.text = '';
+          loc.dropoffController.text = '';
           dropoffResolveError = 'Could not get your dropoff location.';
         }
       } else {
-        if (needsPickup) {
-          _pickupController.text = address;
-          _pickupController.selection = TextSelection.collapsed(
-            offset: _pickupController.text.length,
-          );
-        }
-        if (needsDropoff) {
-          _dropoffController.text = address;
-          _dropoffController.selection = TextSelection.collapsed(
-            offset: _dropoffController.text.length,
-          );
-        }
+        if (needsPickup) loc.pickupController.text = address;
+        if (needsDropoff) loc.dropoffController.text = address;
       }
     }
 
-    if (data['auto_submit'] != true) return;
+    if (data['auto_submit'] != true) {
+      await _openBookingScreen();
+      return;
+    }
 
     await _controller.refreshActiveRequest();
     if (!mounted) return;
@@ -231,8 +139,8 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final pickup = _pickupController.text.trim();
-    final dropoff = _dropoffController.text.trim();
+    final pickup = loc?.pickupController.text.trim() ?? '';
+    final dropoff = loc?.dropoffController.text.trim() ?? '';
 
     if (pickup.isEmpty || dropoff.isEmpty) {
       final reason = pickupResolveError ?? dropoffResolveError;
@@ -245,14 +153,12 @@ class _HomeScreenState extends State<HomeScreen> {
         colorText: Colors.white,
         duration: const Duration(seconds: 5),
       );
+      await _openBookingScreen();
       return;
     }
 
-    if (_controller.isSubmitting.value) {
-      return;
-    }
-
-    _searchRide();
+    if (_controller.isSubmitting.value) return;
+    await _controller.searchRide(pickup, dropoff);
   }
 
   Future<String?> _resolveCurrentLocationAddress() {
@@ -325,127 +231,308 @@ class _HomeScreenState extends State<HomeScreen> {
           body: SafeArea(
             bottom: false,
             child: Obx(() {
-              final bool isCarpooling =
-                  _controller.selectedRideType.value == 0;
-              final bool isFullMonth =
-                  isCarpooling && _controller.selectedPoolType.value == 1;
-              final bool showWomenOnly =
-                  _controller.selectedRideType.value == 2;
-
               final active = _controller.activeRequest.value;
 
               return SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 20),
+                padding: const EdgeInsets.only(bottom: 28),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _safeBuild(() => const HomeHeader()),
+                    HomeHeader(onAddressesClosed: _loadSavedPlaces),
                     const SizedBox(height: 16),
                     if (active != null)
                       ActiveRideBanner(
                         row: active,
                         onCancel: _controller.cancelActiveRequest,
                       ),
-                    _safeBuild(
-                          () => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          children: [
-                            RideTypeCard(
-                              title: 'Carpooling',
-                              subtitle: 'Save up to 60%',
-                              icon: Icons.eco,
-                              iconColor: Colors.orange,
-                              isSelected:
-                              _controller.selectedRideType.value == 0,
-                              onTap: () => _controller.selectRideType(0),
+
+                    // Minimal Uber/Pathao-style "Where to?" search bar
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Material(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(18),
+                        elevation: 2,
+                        shadowColor: Colors.black12,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => _openBookingScreen(),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
                             ),
-                            const SizedBox(width: 10),
-                            RideTypeCard(
-                              title: 'Ride Share',
-                              subtitle: 'Private Direct',
-                              icon: Icons.bolt,
-                              iconColor: Colors.deepOrange,
-                              isSelected:
-                              _controller.selectedRideType.value == 1,
-                              onTap: () => _controller.selectRideType(1),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: const BoxDecoration(
+                                    color: HomeColors.lightGreenBg,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.search,
+                                    color: HomeColors.green,
+                                    size: 20,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Expanded(
+                                  child: Text(
+                                    'Where to?',
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w700,
+                                      color: HomeColors.text,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: HomeColors.bg,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.schedule,
+                                        size: 14,
+                                        color: HomeColors.text,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'Now',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: HomeColors.text,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 10),
-                            RideTypeCard(
-                              title: 'Intercity',
-                              subtitle: 'City to City',
-                              icon: Icons.landscape,
-                              iconColor: Colors.blue,
-                              isSelected:
-                              _controller.selectedRideType.value == 2,
-                              onTap: () => _controller.selectRideType(2),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    if (isCarpooling) ...[
-                      _safeBuild(
-                            () => PoolTypeToggle(
-                          selectedIndex:
-                          _controller.selectedPoolType.value,
-                          onChanged: _controller.selectPoolType,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    _safeBuild(
-                          () => VehicleSelection(
-                        selectedRideType:
-                        _controller.selectedRideType.value,
-                        selectedVehicle:
-                        _controller.selectedVehicle.value,
-                        onVehicleSelected: _controller.selectVehicle,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    if (showWomenOnly) ...[
-                      _safeBuild(
-                            () => WomenOnlyToggle(
-                          value: _controller.isWomenOnly.value,
-                          onChanged: _controller.setWomenOnly,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                    Opacity(
-                      opacity: active != null ? 0.55 : 1.0,
-                      child: IgnorePointer(
-                        ignoring: active != null,
-                        child: _safeBuild(
-                              () => RideForm(
-                            isCarpooling: isCarpooling,
-                            isFullMonth: isFullMonth,
-                            isLoading: _controller.isSubmitting.value,
-                            pickupController: _pickupController,
-                            dropoffController: _dropoffController,
-                            onMapPressed: _openMapPicker,
-                            onLocationSubmitted: _onLocationSubmitted,
-                            startDate: _controller.startDate.value,
-                            endDate: _controller.endDate.value,
-                            morningPickupTime:
-                            _controller.morningPickupTime.value,
-                            eveningPickupTime:
-                            _controller.eveningPickupTime.value,
-                            onStartDateTap: () =>
-                                _pickDate(isStart: true),
-                            onEndDateTap: () =>
-                                _pickDate(isStart: false),
-                            onMorningTimeTap: () =>
-                                _pickTime(isMorning: true),
-                            onEveningTimeTap: () =>
-                                _pickTime(isMorning: false),
-                            onSearchPressed: _searchRide,
                           ),
                         ),
                       ),
                     ),
+                    const SizedBox(height: 22),
+
+                    // Minimal service tiles
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: Text(
+                        'Services',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: HomeColors.text,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          RideTypeCard(
+                            title: 'Carpooling',
+                            subtitle: 'Shared ride',
+                            badgeText: 'SAVE 20%',
+                            icon: Icons.eco,
+                            iconColor: Colors.orange,
+                            isSelected: _controller.selectedRideType.value == 0,
+                            onTap: () {
+                              _controller.selectRideType(0);
+                              _openBookingScreen();
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          RideTypeCard(
+                            title: 'Ride Share',
+                            subtitle: 'Private direct',
+                            badgeText: 'FASTEST',
+                            icon: Icons.bolt,
+                            iconColor: Colors.deepOrange,
+                            isSelected: _controller.selectedRideType.value == 1,
+                            onTap: () {
+                              _controller.selectRideType(1);
+                              _openBookingScreen();
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          RideTypeCard(
+                            title: 'Intercity',
+                            subtitle: 'City to city',
+                            badgeText: 'HIGHWAY',
+                            icon: Icons.landscape,
+                            iconColor: Colors.blue,
+                            isSelected: _controller.selectedRideType.value == 2,
+                            onTap: () {
+                              _controller.selectRideType(2);
+                              _openBookingScreen();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Saved places quick destinations
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Saved Places',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: HomeColors.text,
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              await Get.to(() => const SavedAddressesScreen());
+                              _loadSavedPlaces();
+                            },
+                            child: const Text(
+                              'Manage',
+                              style: TextStyle(
+                                color: HomeColors.green,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    if (_savedPlaces.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.bookmark_add_outlined,
+                                color: HomeColors.label,
+                              ),
+                              const SizedBox(width: 12),
+                              const Expanded(
+                                child: Text(
+                                  'Add Home, Office, or frequent stops for 1-tap rides.',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: HomeColors.label,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () async {
+                                  await Get.to(
+                                    () => const SavedAddressesScreen(),
+                                  );
+                                  _loadSavedPlaces();
+                                },
+                                child: const Text('Add'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: Column(
+                            children: List.generate(
+                              _savedPlaces.length > 3 ? 3 : _savedPlaces.length,
+                              (index) {
+                                final place = _savedPlaces[index];
+                                final label =
+                                    place['label']?.toString() ?? 'Saved';
+                                final address =
+                                    place['address']?.toString() ?? '';
+                                final type =
+                                    place['type']?.toString() ?? 'other';
+                                final icon = type == 'home'
+                                    ? Icons.home_outlined
+                                    : type == 'office'
+                                        ? Icons.work_outline
+                                        : Icons.place_outlined;
+
+                                return Column(
+                                  children: [
+                                    if (index > 0)
+                                      Divider(
+                                        height: 1,
+                                        color: Colors.grey.shade200,
+                                      ),
+                                    ListTile(
+                                      leading: Container(
+                                        padding: const EdgeInsets.all(8),
+                                        decoration: const BoxDecoration(
+                                          color: HomeColors.lightGreenBg,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(
+                                          icon,
+                                          color: HomeColors.green,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      title: Text(
+                                        label,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14.5,
+                                          color: HomeColors.text,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        address,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: HomeColors.label,
+                                        ),
+                                      ),
+                                      trailing: const Icon(
+                                        Icons.chevron_right,
+                                        color: HomeColors.label,
+                                      ),
+                                      onTap: () => _openBookingScreen(
+                                        initialDropoff: address,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               );
@@ -454,29 +541,10 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         AiRideAgentWidget(
           geminiApiKey:
-          dotenv.isInitialized ? dotenv.env['GEMINI_API_KEY'] : null,
+              dotenv.isInitialized ? dotenv.env['GEMINI_API_KEY'] : null,
           onBookingJsonReady: _applyAgentBookingJson,
         ),
       ],
     );
-  }
-
-  Widget _safeBuild(Widget Function() builder) {
-    try {
-      return builder();
-    } catch (e) {
-      return Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFEBEE),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          'Render error: $e',
-          style: const TextStyle(color: Colors.red, fontSize: 11),
-        ),
-      );
-    }
   }
 }

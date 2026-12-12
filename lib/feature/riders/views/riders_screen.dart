@@ -376,18 +376,18 @@ class _RidesScreenState extends State<RidesScreen> {
                   ),
                   const SizedBox(height: 24),
 
-                  // Stats — counter now shows completed rides only.
-                  Row(
-                    children: [
-                      _buildStatCard(
-                        '${controller.completedCount}',
-                        'Completed',
-                      ),
-                      // const SizedBox(width: 12),
-                      // _buildStatCard('4.9', 'Rating'),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
+                  // // Stats — counter now shows completed rides only.
+                  // Row(
+                  //   children: [
+                  //     _buildStatCard(
+                  //       '${controller.completedCount}',
+                  //       'Completed',
+                  //     ),
+                  //     // const SizedBox(width: 12),
+                  //     // _buildStatCard('4.9', 'Rating'),
+                  //   ],
+                  // ),
+                  // const SizedBox(height: 24),
 
                   // Filters
                   SingleChildScrollView(

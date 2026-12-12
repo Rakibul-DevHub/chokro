@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../auth/controller/auth_controller.dart';
+import '../../riders/controller/rides_controller.dart';
 import 'personal_information_screen.dart';
 import 'payment_methods_screen.dart';
 import 'saved_addresses_screen.dart';
@@ -28,6 +29,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ✅ Access the AuthController which holds the instant secure cache
   final AuthController _auth = Get.find<AuthController>();
+  late final RidesController _ridesController;
+
+  @override
+  void initState() {
+    super.initState();
+    _ridesController = Get.isRegistered<RidesController>()
+        ? Get.find<RidesController>()
+        : Get.put(RidesController());
+    _ridesController.fetchRides();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,12 +83,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       _auth.refreshProfile();
                     },
                   ),
-                  _buildSettingsTile(
-                    Icons.account_balance_wallet_outlined,
-                    'Payment Methods',
-                    'bKash, Nagad, Cards',
-                    onTap: () => Get.to(() => const PaymentMethodsScreen()),
-                  ),
+                  // _buildSettingsTile(
+                  //   Icons.account_balance_wallet_outlined,
+                  //   'Payment Methods',
+                  //   'bKash, Nagad, Cards',
+                  //   onTap: () => Get.to(() => const PaymentMethodsScreen()),
+                  // ),
                   _buildSettingsTile(
                     Icons.location_on_outlined,
                     'Saved Addresses',
@@ -129,7 +140,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 32),
                 _buildLogoutButton(),
                 const SizedBox(height: 10),
-                Text('Version 1.0.0',
+                Text('Version 2.0.1',
                     style: TextStyle(color: _labelColor, fontSize: 12)),
               ],
             ),
@@ -181,34 +192,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildStatsRow() {
+    final completedRides = _ridesController.isLoading.value &&
+            _ridesController.rides.isEmpty
+        ? '...'
+        : '${_ridesController.completedCount}';
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Row(
-        children: [
-          _buildStatItem('5', 'Total Rides'),
-          Container(height: 30, width: 1, color: Colors.grey.shade300),
-          _buildStatItem("4.9", 'Rating'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatItem(String value, String label) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(value,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.grey.shade200),
+        ),
+        child: Column(
+          children: [
+            Text(
+              completedRides,
               style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: _textColor)),
-          const SizedBox(height: 4),
-          Text(label,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: _textColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Completed Rides',
               style: TextStyle(
-                  fontSize: 11,
-                  color: _labelColor,
-                  fontWeight: FontWeight.w500)),
-        ],
+                fontSize: 12,
+                color: _labelColor,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

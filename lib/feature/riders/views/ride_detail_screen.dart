@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../model/ride_request_model.dart';
 
-class RideDetailScreen extends StatelessWidget {
+class RideDetailScreen extends StatefulWidget {
   final RideRequest ride;
   const RideDetailScreen({super.key, required this.ride});
 
@@ -29,8 +32,89 @@ class RideDetailScreen extends StatelessWidget {
   }
 
   @override
+  State<RideDetailScreen> createState() => _RideDetailScreenState();
+}
+
+class _RideDetailScreenState extends State<RideDetailScreen> {
+  static const _bgColor = RideDetailScreen._bgColor;
+  static const _textColor = RideDetailScreen._textColor;
+  static const _labelColor = RideDetailScreen._labelColor;
+  static const _greenColor = RideDetailScreen._greenColor;
+
+  late RideRequest _ride;
+  RealtimeChannel? _channel;
+  Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _ride = widget.ride;
+    _startRealtimeSync();
+  }
+
+  @override
+  void dispose() {
+    if (_channel != null) {
+      try {
+        Supabase.instance.client.removeChannel(_channel!);
+      } catch (_) {}
+    }
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startRealtimeSync() {
+    try {
+      _channel = Supabase.instance.client
+          .channel('ride_detail_${_ride.id}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'ride_requests',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'id',
+              value: _ride.id,
+            ),
+            callback: (payload) {
+              if (payload.newRecord.isNotEmpty && mounted) {
+                try {
+                  setState(() {
+                    _ride = RideRequest.fromJson(payload.newRecord);
+                  });
+                } catch (_) {}
+              }
+            },
+          )
+          .subscribe();
+    } catch (_) {}
+
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _pollLatest(),
+    );
+  }
+
+  Future<void> _pollLatest() async {
+    if (!mounted) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('ride_requests')
+          .select()
+          .eq('id', _ride.id)
+          .maybeSingle();
+      if (row != null && mounted) {
+        setState(() {
+          _ride = RideRequest.fromJson(row);
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final badgeColor = statusColor(ride.status);
+    final ride = _ride;
+    final badgeColor = RideDetailScreen.statusColor(ride.status);
 
     return Scaffold(
       backgroundColor: _bgColor,

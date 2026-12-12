@@ -99,6 +99,9 @@
 // }
 
 
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -120,10 +123,72 @@ class RidesController extends GetxController {
   int get completedCount =>
       rides.where((r) => r.status == 'completed').length;
 
+  RealtimeChannel? _ridesChannel;
+  StreamSubscription<AuthState>? _authSub;
+  Timer? _pollTimer;
+
   @override
   void onInit() {
     super.onInit();
     fetchRides();
+    _startRealtimeSync();
+    _authSub = _supabase.auth.onAuthStateChange.listen((data) {
+      if (data.session?.user != null) {
+        fetchRides();
+        _startRealtimeSync();
+      } else {
+        _stopRealtimeSync();
+        rides.clear();
+      }
+    });
+  }
+
+  @override
+  void onClose() {
+    _authSub?.cancel();
+    _stopRealtimeSync();
+    super.onClose();
+  }
+
+  void _startRealtimeSync() {
+    final user = _supabase.auth.currentUser;
+    if (user == null) return;
+
+    _stopRealtimeSync();
+    try {
+      _ridesChannel = _supabase
+          .channel('rides_sync_${user.id}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'ride_requests',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: user.id,
+            ),
+            callback: (_) => fetchRides(silent: true),
+          )
+          .subscribe();
+    } catch (e) {
+      debugPrint('RidesController realtime subscribe error: $e');
+    }
+
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 6),
+      (_) => fetchRides(silent: true),
+    );
+  }
+
+  void _stopRealtimeSync() {
+    if (_ridesChannel != null) {
+      try {
+        _supabase.removeChannel(_ridesChannel!);
+      } catch (_) {}
+      _ridesChannel = null;
+    }
+    _pollTimer?.cancel();
+    _pollTimer = null;
   }
 
   /// Loads only the current user's ride requests.
@@ -131,25 +196,27 @@ class RidesController extends GetxController {
   /// Previously this fetched every row in the table; scoping to
   /// `user_id = auth.uid()` is both a privacy fix and what lets the
   /// Home screen reflect the user's own active state.
-  Future<void> fetchRides() async {
+  Future<void> fetchRides({bool silent = false}) async {
     User? user;
     try {
       user = _supabase.auth.currentUser;
     } catch (e) {
       errorMessage.value = e.toString();
-      isLoading.value = false;
+      if (!silent) isLoading.value = false;
       return;
     }
 
     if (user == null) {
       rides.clear();
-      isLoading.value = false;
+      if (!silent) isLoading.value = false;
       return;
     }
 
     try {
-      isLoading.value = true;
-      errorMessage.value = '';
+      if (!silent) {
+        isLoading.value = true;
+        errorMessage.value = '';
+      }
 
       final response = await _supabase
           .from('ride_requests')
@@ -161,9 +228,9 @@ class RidesController extends GetxController {
           .map((json) => RideRequest.fromJson(json))
           .toList();
     } catch (e) {
-      errorMessage.value = e.toString();
+      if (!silent) errorMessage.value = e.toString();
     } finally {
-      isLoading.value = false;
+      if (!silent) isLoading.value = false;
     }
   }
 

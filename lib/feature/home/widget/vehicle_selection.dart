@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/home_theme.dart';
 
-/// Vehicle picker (Bike / CNG / Car). In Intercity mode only Car is shown.
+/// Vehicle picker (Bike / CNG / Car) with minimum fare hints.
+/// In Intercity mode only Car is shown.
 class VehicleSelection extends StatelessWidget {
   final int selectedRideType;
   final int selectedVehicle;
@@ -23,7 +24,8 @@ class VehicleSelection extends StatelessWidget {
         child: Row(
           children: [
             _VehicleCard(
-              label: 'Car',
+              label: 'Intercity Car',
+              priceHint: 'From ৳500',
               icon: Icons.directions_car,
               iconColor: Colors.blue,
               isSelected: true,
@@ -39,6 +41,7 @@ class VehicleSelection extends StatelessWidget {
         children: [
           _VehicleCard(
             label: 'Bike',
+            priceHint: 'From ৳50',
             icon: Icons.motorcycle,
             iconColor: Colors.red,
             isSelected: selectedVehicle == 0,
@@ -47,6 +50,7 @@ class VehicleSelection extends StatelessWidget {
           const SizedBox(width: 12),
           _VehicleCard(
             label: 'CNG',
+            priceHint: 'From ৳80',
             icon: Icons.electric_rickshaw,
             iconColor: Colors.green,
             isSelected: selectedVehicle == 1,
@@ -55,6 +59,7 @@ class VehicleSelection extends StatelessWidget {
           const SizedBox(width: 12),
           _VehicleCard(
             label: 'Car',
+            priceHint: 'From ৳130',
             icon: Icons.directions_car,
             iconColor: Colors.blue,
             isSelected: selectedVehicle == 2,
@@ -68,6 +73,7 @@ class VehicleSelection extends StatelessWidget {
 
 class _VehicleCard extends StatelessWidget {
   final String label;
+  final String priceHint;
   final IconData icon;
   final Color iconColor;
   final bool isSelected;
@@ -75,6 +81,7 @@ class _VehicleCard extends StatelessWidget {
 
   const _VehicleCard({
     required this.label,
+    required this.priceHint,
     required this.icon,
     required this.iconColor,
     required this.isSelected,
@@ -86,27 +93,46 @@ class _VehicleCard extends StatelessWidget {
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
-        child: Container(
-          height: 80,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 88,
           decoration: BoxDecoration(
             color: isSelected ? HomeColors.lightGreenBg : Colors.white,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: isSelected ? HomeColors.green : Colors.grey.shade300,
-              width: isSelected ? 1.5 : 1,
+              color: isSelected ? HomeColors.green : Colors.grey.shade200,
+              width: isSelected ? 1.6 : 1,
             ),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: HomeColors.green.withValues(alpha: 0.12),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ]
+                : null,
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: iconColor, size: 32),
-              const SizedBox(height: 8),
+              Icon(icon, color: iconColor, size: 28),
+              const SizedBox(height: 6),
               Text(
                 label,
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
                   color: HomeColors.text,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                priceHint,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: HomeColors.label,
                 ),
               ),
             ],

@@ -77,6 +77,30 @@ class StorageService {
     }
   }
 
+  // --- SAVED ADDRESSES ---
+  static Future<void> saveSavedAddresses(
+    String userId,
+    List<Map<String, dynamic>> addresses,
+  ) async {
+    await _storage.write(
+      key: 'saved_addresses_$userId',
+      value: jsonEncode(addresses),
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>?> getSavedAddresses(
+    String userId,
+  ) async {
+    try {
+      final raw = await _storage.read(key: 'saved_addresses_$userId');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
   // --- CLEANUP ---
   static Future<void> clear() async {
     await _storage.delete(key: _accessTokenKey);

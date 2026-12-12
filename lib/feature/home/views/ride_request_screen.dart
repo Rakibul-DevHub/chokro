@@ -6,18 +6,29 @@ import 'package:get/get.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/services/ride_notification_service.dart';
 import '../../riders/model/ride_request_model.dart';
 import '../../riders/views/ride_detail_screen.dart';
 import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
+import '../services/fare_calculator.dart';
 import '../theme/home_theme.dart';
 
 /// Live request screen shown after posting a ride request until a driver
 /// accepts it (or the user cancels).
 class RideRequestScreen extends StatefulWidget {
   final RideRequest ride;
+  final LatLng? initialPickupLatLng;
+  final LatLng? initialDropoffLatLng;
+  final FareBreakdown? initialFare;
 
-  const RideRequestScreen({super.key, required this.ride});
+  const RideRequestScreen({
+    super.key,
+    required this.ride,
+    this.initialPickupLatLng,
+    this.initialDropoffLatLng,
+    this.initialFare,
+  });
 
   @override
   State<RideRequestScreen> createState() => _RideRequestScreenState();
@@ -34,6 +45,7 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   late RideRequest _currentRide;
   LatLng? _pickupLatLng;
   LatLng? _dropoffLatLng;
+  FareBreakdown? _fareBreakdown;
   bool _mapReady = false;
   bool _isCancelling = false;
   bool _hasTransitioned = false;
@@ -45,14 +57,35 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   void initState() {
     super.initState();
     _currentRide = widget.ride;
+    _pickupLatLng = widget.initialPickupLatLng;
+    _dropoffLatLng = widget.initialDropoffLatLng;
+    _fareBreakdown = widget.initialFare;
     _mapController = MapController();
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     )..repeat();
 
-    _resolveRouteCoordinates();
-    _startListeningForDriver();
+    if (_pickupLatLng != null && _dropoffLatLng != null) {
+      _fareBreakdown ??= FareCalculator.calculateFromPoints(
+        pickup: _pickupLatLng!,
+        dropoff: _dropoffLatLng!,
+        rideType: _currentRide.rideType,
+        vehicleType: _currentRide.vehicleType ?? 'car',
+      );
+    } else {
+      _resolveRouteCoordinates();
+    }
+    if (_isWaitingForDriver(_currentRide.status)) {
+      _startListeningForDriver();
+    }
+  }
+
+  bool _isWaitingForDriver(String status) {
+    final normalized = status.trim().toLowerCase();
+    return normalized == 'searching' ||
+        normalized == 'pending' ||
+        normalized == 'requested';
   }
 
   @override
@@ -97,6 +130,14 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     setState(() {
       _pickupLatLng = pickupPoint ?? loc.mapCenter.value;
       _dropoffLatLng = dropoffPoint;
+      if (_pickupLatLng != null && _dropoffLatLng != null) {
+        _fareBreakdown = FareCalculator.calculateFromPoints(
+          pickup: _pickupLatLng!,
+          dropoff: _dropoffLatLng!,
+          rideType: _currentRide.rideType,
+          vehicleType: _currentRide.vehicleType ?? 'car',
+        );
+      }
     });
 
     _fitMapToRoute();
@@ -200,7 +241,9 @@ class _RideRequestScreenState extends State<RideRequestScreen>
     });
 
     final status = updated.status.trim().toLowerCase();
-    if (status == 'searching') return;
+    if (_isWaitingForDriver(status)) return;
+
+    RideNotificationService.instance.notifyIfStatusChanged(row);
 
     _hasTransitioned = true;
     _rideStreamSub?.cancel();
@@ -318,6 +361,11 @@ class _RideRequestScreenState extends State<RideRequestScreen>
   Widget build(BuildContext context) {
     final initialCenter =
         _pickupLatLng ?? _locController?.mapCenter.value ?? _defaultCenter;
+    final normalizedStatus = _currentRide.status.trim().toLowerCase();
+    final isWaiting = _isWaitingForDriver(normalizedStatus);
+    final statusColor = RideDetailScreen.statusColor(normalizedStatus);
+    final isOngoing =
+        normalizedStatus == 'ongoing' || normalizedStatus == 'in_progress';
 
     return Scaffold(
       backgroundColor: HomeColors.bg,
@@ -352,7 +400,7 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                     ),
                   ],
                 ),
-              if (_pickupLatLng != null)
+              if (_pickupLatLng != null && isWaiting)
                 AnimatedBuilder(
                   animation: _pulseController,
                   builder: (context, _) {
@@ -442,17 +490,21 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                         Container(
                           width: 9,
                           height: 9,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFFF59E0B),
+                          decoration: BoxDecoration(
+                            color: statusColor,
                             shape: BoxShape.circle,
                           ),
                         ),
                         const SizedBox(width: 8),
-                        const Flexible(
+                        Flexible(
                           child: Text(
-                            'Searching for driver…',
+                            isWaiting
+                                ? 'Searching for driver…'
+                                : isOngoing
+                                    ? 'Ride Ongoing'
+                                    : 'Ride ${normalizedStatus.toUpperCase()}',
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 13,
                               color: HomeColors.text,
@@ -515,9 +567,13 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'Waiting for a driver to accept',
-                              style: TextStyle(
+                            Text(
+                              isWaiting
+                                  ? 'Waiting for a driver to accept'
+                                  : isOngoing
+                                      ? 'Ride in progress'
+                                      : 'Driver accepted your ride',
+                              style: const TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w800,
                                 color: HomeColors.text,
@@ -525,7 +581,11 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Your request is live. Nearby drivers can accept it now.',
+                              isWaiting
+                                  ? 'Your request is live. Nearby drivers can accept it now.'
+                                  : isOngoing
+                                      ? 'Your trip is currently ongoing.'
+                                      : 'A driver has accepted your request.',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: HomeColors.label,
@@ -541,30 +601,32 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFFF3CD),
+                          color: statusColor.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           _currentRide.status.toUpperCase(),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFFB45309),
+                            color: statusColor,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: const LinearProgressIndicator(
-                      minHeight: 4,
-                      backgroundColor: HomeColors.lightGreenBg,
-                      valueColor:
-                          AlwaysStoppedAnimation<Color>(HomeColors.green),
+                  if (isWaiting) ...[
+                    const SizedBox(height: 12),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: const LinearProgressIndicator(
+                        minHeight: 4,
+                        backgroundColor: HomeColors.lightGreenBg,
+                        valueColor:
+                            AlwaysStoppedAnimation<Color>(HomeColors.green),
+                      ),
                     ),
-                  ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Route summary
@@ -615,6 +677,14 @@ class _RideRequestScreenState extends State<RideRequestScreen>
                         const _InfoChip(
                           icon: Icons.shield_outlined,
                           label: 'WOMEN ONLY',
+                        ),
+                      if (_fareBreakdown != null)
+                        _InfoChip(
+                          icon: Icons.payments_outlined,
+                          label: _fareBreakdown!.isCarpooling
+                              ? '৳${_fareBreakdown!.finalFare} (80% Carpool)'
+                              : '৳${_fareBreakdown!.finalFare} • '
+                                  '${_fareBreakdown!.distanceKm.toStringAsFixed(1)} km',
                         ),
                     ],
                   ),
