@@ -399,6 +399,8 @@ class _RidesScreenState extends State<RidesScreen> {
                         _buildFilterChip('Pooling', 1),
                         const SizedBox(width: 8),
                         _buildFilterChip('Ride Share', 2),
+                        const SizedBox(width: 8),
+                        _buildFilterChip('Intercity', 3),
                       ],
                     ),
                   ),
@@ -441,7 +443,7 @@ class _RidesScreenState extends State<RidesScreen> {
     );
   }
 
-  // Filter: 0 = All, 1 = Pooling, 2 = Ride Share
+  // Filter: 0 = All, 1 = Pooling, 2 = Ride Share, 3 = Intercity
   List<RideRequest> _applyFilter(List<RideRequest> all) {
     List<RideRequest> filteredList;
 
@@ -452,12 +454,20 @@ class _RidesScreenState extends State<RidesScreen> {
       case 2:
         filteredList = all.where((r) => r.rideType == 'ride_share').toList();
         break;
+      case 3:
+        filteredList = all.where((r) => r.rideType == 'intercity').toList();
+        break;
       default:
         filteredList = all.toList();
     }
 
-    // Sort by startDate descending (latest first)
-    filteredList.sort((a, b) => b.startDate.compareTo(a.startDate));
+    // Sort by createdAt descending (most recently posted first),
+    // falling back to startDate if createdAt is unavailable.
+    filteredList.sort((a, b) {
+      final aKey = a.createdAt ?? a.startDate;
+      final bKey = b.createdAt ?? b.startDate;
+      return bKey.compareTo(aKey);
+    });
 
     return filteredList;
   }

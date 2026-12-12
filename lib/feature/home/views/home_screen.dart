@@ -247,76 +247,99 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
 
                     // Minimal Uber/Pathao-style "Where to?" search bar
+                    // Disabled while an active ride is searching or continuing.
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Material(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
-                        elevation: 2,
-                        shadowColor: Colors.black12,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => _openBookingScreen(),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: const BoxDecoration(
-                                    color: HomeColors.lightGreenBg,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.search,
-                                    color: HomeColors.green,
-                                    size: 20,
-                                  ),
+                      child: Opacity(
+                        opacity: active != null ? 0.5 : 1.0,
+                        child: IgnorePointer(
+                          ignoring: active != null,
+                          child: Material(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            elevation: active != null ? 0 : 2,
+                            shadowColor: Colors.black12,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: active != null
+                                  ? null
+                                  : () => _openBookingScreen(),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
                                 ),
-                                const SizedBox(width: 12),
-                                const Expanded(
-                                  child: Text(
-                                    'Where to?',
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w700,
-                                      color: HomeColors.text,
-                                    ),
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: HomeColors.bg,
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.schedule,
-                                        size: 14,
-                                        color: HomeColors.text,
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(8),
+                                      decoration: BoxDecoration(
+                                        color: active != null
+                                            ? Colors.grey.shade200
+                                            : HomeColors.lightGreenBg,
+                                        shape: BoxShape.circle,
                                       ),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'Now',
+                                      child: Icon(
+                                        active != null
+                                            ? Icons.lock_outline
+                                            : Icons.search,
+                                        color: active != null
+                                            ? HomeColors.label
+                                            : HomeColors.green,
+                                        size: 20,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(
+                                        active != null
+                                            ? 'Ride in progress'
+                                            : 'Where to?',
                                         style: TextStyle(
-                                          fontSize: 12,
+                                          fontSize: 17,
                                           fontWeight: FontWeight.w700,
-                                          color: HomeColors.text,
+                                          color: active != null
+                                              ? HomeColors.label
+                                              : HomeColors.text,
                                         ),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: HomeColors.bg,
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.schedule,
+                                            size: 14,
+                                            color: active != null
+                                                ? HomeColors.label
+                                                : HomeColors.text,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            active != null ? 'Active' : 'Now',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: active != null
+                                                  ? HomeColors.label
+                                                  : HomeColors.text,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -337,202 +360,58 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        children: [
-                          RideTypeCard(
-                            title: 'Carpooling',
-                            subtitle: 'Shared ride',
-                            badgeText: 'SAVE 20%',
-                            icon: Icons.eco,
-                            iconColor: Colors.orange,
-                            isSelected: _controller.selectedRideType.value == 0,
-                            onTap: () {
-                              _controller.selectRideType(0);
-                              _openBookingScreen();
-                            },
-                          ),
-                          const SizedBox(width: 10),
-                          RideTypeCard(
-                            title: 'Ride Share',
-                            subtitle: 'Private direct',
-                            badgeText: 'FASTEST',
-                            icon: Icons.bolt,
-                            iconColor: Colors.deepOrange,
-                            isSelected: _controller.selectedRideType.value == 1,
-                            onTap: () {
-                              _controller.selectRideType(1);
-                              _openBookingScreen();
-                            },
-                          ),
-                          const SizedBox(width: 10),
-                          RideTypeCard(
-                            title: 'Intercity',
-                            subtitle: 'City to city',
-                            badgeText: 'HIGHWAY',
-                            icon: Icons.landscape,
-                            iconColor: Colors.blue,
-                            isSelected: _controller.selectedRideType.value == 2,
-                            onTap: () {
-                              _controller.selectRideType(2);
-                              _openBookingScreen();
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Saved places quick destinations
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'Saved Places',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: HomeColors.text,
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () async {
-                              await Get.to(() => const SavedAddressesScreen());
-                              _loadSavedPlaces();
-                            },
-                            child: const Text(
-                              'Manage',
-                              style: TextStyle(
-                                color: HomeColors.green,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    if (_savedPlaces.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: Colors.grey.shade200),
-                          ),
+                    Opacity(
+                      opacity: active != null ? 0.5 : 1.0,
+                      child: IgnorePointer(
+                        ignoring: active != null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: Row(
                             children: [
-                              const Icon(
-                                Icons.bookmark_add_outlined,
-                                color: HomeColors.label,
-                              ),
-                              const SizedBox(width: 12),
-                              const Expanded(
-                                child: Text(
-                                  'Add Home, Office, or frequent stops for 1-tap rides.',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: HomeColors.label,
-                                  ),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () async {
-                                  await Get.to(
-                                    () => const SavedAddressesScreen(),
-                                  );
-                                  _loadSavedPlaces();
+                              RideTypeCard(
+                                title: 'Carpooling',
+                                subtitle: 'Shared ride',
+                                badgeText: 'SAVE 20%',
+                                icon: Icons.eco,
+                                iconColor: Colors.orange,
+                                isSelected: false,
+                                onTap: () {
+                                  _controller.selectRideType(0);
+                                  _openBookingScreen();
                                 },
-                                child: const Text('Add'),
+                              ),
+                              const SizedBox(width: 10),
+                              RideTypeCard(
+                                title: 'Ride Share',
+                                subtitle: 'Private direct',
+                                badgeText: 'FASTEST',
+                                icon: Icons.bolt,
+                                iconColor: Colors.deepOrange,
+                                isSelected: false,
+                                onTap: () {
+                                  _controller.selectRideType(1);
+                                  _openBookingScreen();
+                                },
+                              ),
+                              const SizedBox(width: 10),
+                              RideTypeCard(
+                                title: 'Intercity',
+                                subtitle: 'City to city',
+                                badgeText: 'HIGHWAY',
+                                icon: Icons.landscape,
+                                iconColor: Colors.blue,
+                                isSelected: false,
+                                onTap: () {
+                                  _controller.selectRideType(2);
+                                  _openBookingScreen();
+                                },
                               ),
                             ],
                           ),
                         ),
-                      )
-                    else
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: Colors.grey.shade200),
-                          ),
-                          child: Column(
-                            children: List.generate(
-                              _savedPlaces.length > 3 ? 3 : _savedPlaces.length,
-                              (index) {
-                                final place = _savedPlaces[index];
-                                final label =
-                                    place['label']?.toString() ?? 'Saved';
-                                final address =
-                                    place['address']?.toString() ?? '';
-                                final type =
-                                    place['type']?.toString() ?? 'other';
-                                final icon = type == 'home'
-                                    ? Icons.home_outlined
-                                    : type == 'office'
-                                        ? Icons.work_outline
-                                        : Icons.place_outlined;
-
-                                return Column(
-                                  children: [
-                                    if (index > 0)
-                                      Divider(
-                                        height: 1,
-                                        color: Colors.grey.shade200,
-                                      ),
-                                    ListTile(
-                                      leading: Container(
-                                        padding: const EdgeInsets.all(8),
-                                        decoration: const BoxDecoration(
-                                          color: HomeColors.lightGreenBg,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(
-                                          icon,
-                                          color: HomeColors.green,
-                                          size: 20,
-                                        ),
-                                      ),
-                                      title: Text(
-                                        label,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14.5,
-                                          color: HomeColors.text,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        address,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          color: HomeColors.label,
-                                        ),
-                                      ),
-                                      trailing: const Icon(
-                                        Icons.chevron_right,
-                                        color: HomeColors.label,
-                                      ),
-                                      onTap: () => _openBookingScreen(
-                                        initialDropoff: address,
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ),
                       ),
+                    ),
+                    const SizedBox(height: 24),
                   ],
                 ),
               );
