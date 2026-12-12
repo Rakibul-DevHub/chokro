@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../riders/model/ride_request_model.dart';
 import '../controller/location_controller.dart';
+import '../views/ride_request_screen.dart';
 
 class HomeController extends GetxController {
   static const String _table = 'ride_requests';
@@ -363,12 +365,16 @@ class HomeController extends GetxController {
       debugPrint('Ride search inserted: $response');
       await refreshActiveRequest();
 
-      Get.snackbar(
-        'Ride Search Posted',
-        'We are looking for rides matching your trip.',
-        backgroundColor: const Color(0xFF22C55E),
-        colorText: Colors.white,
-      );
+      final activeRow = activeRequest.value ??
+          (response.isNotEmpty ? response.first : null);
+      if (activeRow != null) {
+        try {
+          final ride = RideRequest.fromJson(activeRow);
+          Get.to(() => RideRequestScreen(ride: ride));
+        } catch (e) {
+          debugPrint('Failed to open RideRequestScreen: $e');
+        }
+      }
     } on PostgrestException catch (e) {
       if (e.code == '23505') {
         await refreshActiveRequest();
@@ -511,7 +517,9 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../riders/model/ride_request_model.dart';
 import '../controller/location_controller.dart';
+import '../views/ride_request_screen.dart';
 
 class HomeController extends GetxController {
   static const String _table = 'ride_requests';
@@ -878,12 +886,16 @@ class HomeController extends GetxController {
       debugPrint('Ride search inserted: $response');
       await refreshActiveRequest();
 
-      Get.snackbar(
-        'Ride Search Posted',
-        'We are looking for rides matching your trip.',
-        backgroundColor: const Color(0xFF22C55E),
-        colorText: Colors.white,
-      );
+      final activeRow = activeRequest.value ??
+          (response.isNotEmpty ? response.first : null);
+      if (activeRow != null) {
+        try {
+          final ride = RideRequest.fromJson(activeRow);
+          Get.to(() => RideRequestScreen(ride: ride));
+        } catch (e) {
+          debugPrint('Failed to open RideRequestScreen: $e');
+        }
+      }
     } on PostgrestException catch (e) {
       if (e.code == '23505') {
         await refreshActiveRequest();

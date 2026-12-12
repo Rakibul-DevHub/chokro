@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../riders/model/ride_request_model.dart';
 import '../../riders/views/ride_detail_screen.dart';
+import '../views/ride_request_screen.dart';
 
 /// Yellow warning banner shown at the top of the Home screen when the user
 /// already has an in-flight ride request (`searching` / `matched` /
@@ -43,7 +44,11 @@ class _ActiveRideBannerState extends State<ActiveRideBanner> {
       return;
     }
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => RideDetailScreen(ride: ride)),
+      MaterialPageRoute(
+        builder: (_) => ride.status.trim().toLowerCase() == 'searching'
+            ? RideRequestScreen(ride: ride)
+            : RideDetailScreen(ride: ride),
+      ),
     );
   }
 
