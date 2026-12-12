@@ -78,35 +78,49 @@ class SafetyCenterScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Opens WhatsApp with a pre-filled alert message, then dials your '
-                'auto-call number. If the message is not sent automatically, '
-                'tap Send in WhatsApp.',
+            'Opens WhatsApp with a pre-filled alert message and your live GPS '
+            'location (tap Send in WhatsApp), then dials your auto-call '
+            'number when you return.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: _labelColor),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+          Obx(() {
+            final sending = c.isTriggeringSos.value;
+            return SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: sending ? null : () => c.triggerSos(),
+                icon: sending
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.warning_amber_rounded,
+                        color: Colors.white,
+                      ),
+                label: Text(
+                  sending ? 'Sending SOS…' : 'Trigger SOS',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              onPressed: () => c.triggerSos(),
-              icon: const Icon(Icons.warning_amber_rounded,
-                  color: Colors.white),
-              label: const Text(
-                'Trigger SOS',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ),
+            );
+          }),
         ],
       ),
     );

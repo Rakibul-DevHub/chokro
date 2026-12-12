@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class SafetyController extends GetxController {
+class SafetyController extends GetxController with WidgetsBindingObserver {
   final _supabase = Supabase.instance.client;
 
   static const String _table = 'safety_settings';
@@ -19,20 +22,35 @@ class SafetyController extends GetxController {
   // ------------------------------------------------------------------
   final isLoading = true.obs;
   final isSaving = false.obs;
+  final isTriggeringSos = false.obs;
   final hasLoaded = false.obs;
   final errorMessage = ''.obs;
+
+  String? _pendingCallAfterWhatsapp;
 
   @override
   void onInit() {
     super.onInit();
+    WidgetsBinding.instance.addObserver(this);
     loadSettings();
   }
 
   @override
   void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
     whatsappController.dispose();
     autoCallController.dispose();
     super.onClose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _pendingCallAfterWhatsapp != null) {
+      final callNumber = _pendingCallAfterWhatsapp!;
+      _pendingCallAfterWhatsapp = null;
+      _launchCall(callNumber);
+    }
   }
 
   // ------------------------------------------------------------------
@@ -111,9 +129,10 @@ class SafetyController extends GetxController {
   }
 
   // ------------------------------------------------------------------
-  // SOS: open WhatsApp with pre-filled message, then auto-call
+  // SOS: open WhatsApp with GPS + pre-filled message, then call on return
   // ------------------------------------------------------------------
   Future<void> triggerSos() async {
+    if (isTriggeringSos.value) return;
     final user = _supabase.auth.currentUser;
 
     final wa = whatsappController.text.trim().isEmpty
@@ -129,39 +148,94 @@ class SafetyController extends GetxController {
       return;
     }
 
-    // 1. WhatsApp with pre-filled emergency message.
-    if (wa != null && wa.isNotEmpty) {
-      // Convert local BD format (017...) to international (88017...),
-      // and strip everything that WhatsApp does not accept.
-      var digits = wa.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.startsWith('0') && !digits.startsWith('880')) {
-        digits = '880${digits.substring(1)}';
-      }
-
-      final message = _emergencyMessage(user?.email);
-
-      // whatsapp:// scheme goes straight to the WhatsApp app.
-      final whatsappUri = Uri.parse(
-        'whatsapp://send?phone=$digits&text=${Uri.encodeComponent(message)}',
+    isTriggeringSos.value = true;
+    try {
+      final locationLink = await _getQuickLocationLink();
+      final message = _emergencyMessage(
+        user?.email,
+        locationLink: locationLink,
       );
 
-      try {
-        await launchUrl(whatsappUri, mode: LaunchMode.externalApplication);
-      } catch (e) {
-        debugPrint('WhatsApp launch error: $e');
-        _snack('WhatsApp error', 'Could not open WhatsApp. Is it installed?');
-      }
-    }
+      bool openedWhatsapp = false;
+      if (wa != null && wa.isNotEmpty) {
+        var digits = wa.replaceAll(RegExp(r'[^0-9]'), '');
+        if (digits.startsWith('0') && !digits.startsWith('880')) {
+          digits = '880${digits.substring(1)}';
+        }
 
-    // 2. Auto-call the second number.
-    if (call != null && call.isNotEmpty) {
-      final telUri = Uri.parse('tel:$call');
-      try {
-        await launchUrl(telUri);
-      } catch (e) {
-        debugPrint('Tel launch error: $e');
-        _snack('Call error', 'Could not open the dialer.');
+        final whatsappUri = Uri.parse(
+          'whatsapp://send?phone=$digits&text=${Uri.encodeComponent(message)}',
+        );
+
+        try {
+          if (call != null && call.isNotEmpty) {
+            // Defer dialing until user returns from WhatsApp so the dialer
+            // does not cover WhatsApp before they tap Send.
+            _pendingCallAfterWhatsapp = call;
+          }
+          openedWhatsapp = await launchUrl(
+            whatsappUri,
+            mode: LaunchMode.externalApplication,
+          );
+          if (!openedWhatsapp) {
+            _pendingCallAfterWhatsapp = null;
+          }
+        } catch (e) {
+          _pendingCallAfterWhatsapp = null;
+          debugPrint('WhatsApp launch error: $e');
+          _snack('WhatsApp error', 'Could not open WhatsApp. Is it installed?');
+        }
       }
+
+      if (!openedWhatsapp && call != null && call.isNotEmpty) {
+        await _launchCall(call);
+      }
+    } finally {
+      isTriggeringSos.value = false;
+    }
+  }
+
+  Future<void> _launchCall(String call) async {
+    final telUri = Uri.parse('tel:$call');
+    try {
+      await launchUrl(telUri);
+    } catch (e) {
+      debugPrint('Tel launch error: $e');
+      _snack('Call error', 'Could not open the dialer.');
+    }
+  }
+
+  Future<String?> _getQuickLocationLink() async {
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) return null;
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return null;
+      }
+
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 5),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+
+      if (pos == null) return null;
+      return 'https://maps.google.com/?q=${pos.latitude},${pos.longitude}';
+    } catch (e) {
+      debugPrint('SOS GPS lookup error: $e');
+      return null;
     }
   }
 
@@ -170,11 +244,12 @@ class SafetyController extends GetxController {
   // ------------------------------------------------------------------
   String _digitsOnly(String raw) => raw.replaceAll(RegExp(r'[^0-9]'), '');
 
-  String _emergencyMessage(String? email) {
+  String _emergencyMessage(String? email, {String? locationLink}) {
     final who = email != null && email.isNotEmpty ? ' ($email)' : '';
+    final loc = locationLink != null ? '\n\nLive Location: $locationLink' : '';
     return 'EMERGENCY! I need help$who. '
         'This is an SOS alert from the Chokro app. '
-        'Please contact me or send help immediately.';
+        'Please contact me or send help immediately.$loc';
   }
 
   void _snack(String title, String msg, {bool ok = false}) {
