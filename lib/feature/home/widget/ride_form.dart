@@ -295,6 +295,9 @@ class RideForm extends StatelessWidget {
 
   final FareBreakdown? fareEstimate;
   final bool isCalculatingFare;
+  final VoidCallback? onSwapLocations;
+  final List<Map<String, dynamic>> savedPlaces;
+  final ValueChanged<String>? onSavedPlaceTap;
 
   final VoidCallback onSearchPressed;
 
@@ -317,6 +320,9 @@ class RideForm extends StatelessWidget {
     required this.onEveningTimeTap,
     this.fareEstimate,
     this.isCalculatingFare = false,
+    this.onSwapLocations,
+    this.savedPlaces = const [],
+    this.onSavedPlaceTap,
     required this.onSearchPressed,
   });
 
@@ -361,7 +367,39 @@ class RideForm extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          const _FormLabel('PICKUP'),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const _FormLabel('PICKUP'),
+              if (onSwapLocations != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onSwapLocations,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.swap_vert,
+                          size: 15,
+                          color: HomeColors.green,
+                        ),
+                        SizedBox(width: 3),
+                        Text(
+                          'Swap',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: HomeColors.green,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(height: 6),
           LocationInputField(
             controller: pickupController,
@@ -371,7 +409,7 @@ class RideForm extends StatelessWidget {
             onMapPressed: () => onMapPressed(true),
             onSubmitted: (value) => onLocationSubmitted(true, value),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           const _FormLabel('DROPOFF'),
           const SizedBox(height: 6),
           LocationInputField(
@@ -382,6 +420,44 @@ class RideForm extends StatelessWidget {
             onMapPressed: () => onMapPressed(false),
             onSubmitted: (value) => onLocationSubmitted(false, value),
           ),
+          if (savedPlaces.isNotEmpty && onSavedPlaceTap != null) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 34,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: savedPlaces.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final item = savedPlaces[index];
+                  final label = item['label']?.toString() ?? 'Saved';
+                  final address = item['address']?.toString() ?? '';
+                  final type = item['type']?.toString() ?? 'other';
+                  final icon = type == 'home'
+                      ? Icons.home_outlined
+                      : type == 'office'
+                          ? Icons.work_outline
+                          : Icons.place_outlined;
+
+                  return ActionChip(
+                    avatar: Icon(icon, size: 15, color: HomeColors.green),
+                    label: Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: HomeColors.text,
+                      ),
+                    ),
+                    backgroundColor: HomeColors.bg,
+                    side: BorderSide(color: Colors.grey.shade200),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    onPressed: () => onSavedPlaceTap!(address),
+                  );
+                },
+              ),
+            ),
+          ],
           if (isCarpooling && !isFullMonth) ...[
             const SizedBox(height: 16),
             const _FormLabel('COMMUTE DATE'),

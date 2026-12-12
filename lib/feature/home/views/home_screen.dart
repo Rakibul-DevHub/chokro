@@ -2,7 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/services/ride_notification_service.dart';
+import '../../../core/services/storage_service.dart';
 import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
 import '../theme/home_theme.dart';
@@ -34,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> {
   LocationController? _locController;
 
   Future<String?>? _pendingLocationResolve;
+  List<Map<String, dynamic>> _savedPlaces = const [];
 
   @override
   void initState() {
@@ -59,12 +62,68 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) {
         RideNotificationService.instance.requestPermission();
         _controller.refreshActiveRequest();
+        _loadSavedPlaces();
         _controller.onLocationsChanged(
           _pickupController.text,
           _dropoffController.text,
         );
       }
     });
+  }
+
+  Future<void> _loadSavedPlaces() async {
+    String userId = 'guest';
+    try {
+      userId = Supabase.instance.client.auth.currentUser?.id ?? 'guest';
+    } catch (_) {}
+
+    final stored = await StorageService.getSavedAddresses(userId);
+    if (!mounted) return;
+
+    final filtered = (stored ?? const [])
+        .where((e) => (e['address']?.toString().trim() ?? '').isNotEmpty)
+        .toList();
+    setState(() {
+      _savedPlaces = filtered;
+    });
+  }
+
+  void _swapLocations() {
+    final oldPickup = _pickupController.text;
+    final oldDropoff = _dropoffController.text;
+    final oldPickupPoint = _controller.pickupLatLng.value;
+    final oldDropoffPoint = _controller.dropoffLatLng.value;
+
+    _pickupController.text = oldDropoff;
+    _dropoffController.text = oldPickup;
+
+    _controller.setLocationPoint(
+      isPickup: true,
+      address: oldDropoff,
+      point: oldDropoffPoint,
+    );
+    _controller.setLocationPoint(
+      isPickup: false,
+      address: oldPickup,
+      point: oldPickupPoint,
+    );
+  }
+
+  void _applySavedPlace(String address) {
+    final trimmed = address.trim();
+    if (trimmed.isEmpty) return;
+
+    if (_pickupController.text.trim().isEmpty) {
+      _pickupController.text = trimmed;
+      _pickupController.selection = TextSelection.collapsed(
+        offset: trimmed.length,
+      );
+    } else {
+      _dropoffController.text = trimmed;
+      _dropoffController.selection = TextSelection.collapsed(
+        offset: trimmed.length,
+      );
+    }
   }
 
   void _syncPickupToShared() {
@@ -359,7 +418,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _safeBuild(() => const HomeHeader()),
+                    _safeBuild(() => HomeHeader(onAddressesClosed: _loadSavedPlaces)),
                     const SizedBox(height: 16),
                     if (active != null)
                       ActiveRideBanner(
@@ -373,7 +432,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           children: [
                             RideTypeCard(
                               title: 'Carpooling',
-                              subtitle: 'Save up to 60%',
+                              subtitle: 'Shared ride',
+                              badgeText: 'SAVE 20%',
                               icon: Icons.eco,
                               iconColor: Colors.orange,
                               isSelected:
@@ -383,7 +443,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             const SizedBox(width: 10),
                             RideTypeCard(
                               title: 'Ride Share',
-                              subtitle: 'Private Direct',
+                              subtitle: 'Private direct',
+                              badgeText: 'FASTEST',
                               icon: Icons.bolt,
                               iconColor: Colors.deepOrange,
                               isSelected:
@@ -393,7 +454,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             const SizedBox(width: 10),
                             RideTypeCard(
                               title: 'Intercity',
-                              subtitle: 'City to City',
+                              subtitle: 'City to city',
+                              badgeText: 'HIGHWAY',
                               icon: Icons.landscape,
                               iconColor: Colors.blue,
                               isSelected:
@@ -464,6 +526,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             fareEstimate: _controller.fareEstimate.value,
                             isCalculatingFare:
                                 _controller.isCalculatingFare.value,
+                            onSwapLocations: _swapLocations,
+                            savedPlaces: _savedPlaces,
+                            onSavedPlaceTap: _applySavedPlace,
                             onSearchPressed: _searchRide,
                           ),
                         ),
