@@ -80,6 +80,10 @@ class HomeController extends GetxController {
   Timer? _fareDebounce;
   int _fareRequestId = 0;
 
+  RealtimeChannel? _activeRideChannel;
+  StreamSubscription<AuthState>? _authSub;
+  Timer? _activePollTimer;
+
   // --------------------------------------------------
   // LIFECYCLE
   // --------------------------------------------------
@@ -88,6 +92,57 @@ class HomeController extends GetxController {
   void onInit() {
     super.onInit();
     refreshActiveRequest();
+    _startRealtimeActiveSync();
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (data.session?.user != null) {
+        refreshActiveRequest();
+        _startRealtimeActiveSync();
+      } else {
+        _stopRealtimeActiveSync();
+        activeRequest.value = null;
+      }
+    });
+  }
+
+  void _startRealtimeActiveSync() {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+
+    _stopRealtimeActiveSync();
+    try {
+      _activeRideChannel = Supabase.instance.client
+          .channel('home_active_ride_${user.id}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: _table,
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: user.id,
+            ),
+            callback: (_) => refreshActiveRequest(silent: true),
+          )
+          .subscribe();
+    } catch (e) {
+      debugPrint('HomeController realtime subscribe error: $e');
+    }
+
+    _activePollTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => refreshActiveRequest(silent: true),
+    );
+  }
+
+  void _stopRealtimeActiveSync() {
+    if (_activeRideChannel != null) {
+      try {
+        Supabase.instance.client.removeChannel(_activeRideChannel!);
+      } catch (_) {}
+      _activeRideChannel = null;
+    }
+    _activePollTimer?.cancel();
+    _activePollTimer = null;
   }
 
   // --------------------------------------------------
@@ -280,7 +335,7 @@ class HomeController extends GetxController {
   // ACTIVE-REQUEST CHECK
   // --------------------------------------------------
 
-  Future<void> refreshActiveRequest() async {
+  Future<void> refreshActiveRequest({bool silent = false}) async {
     User? user;
     try {
       user = Supabase.instance.client.auth.currentUser;
@@ -292,7 +347,7 @@ class HomeController extends GetxController {
       return;
     }
 
-    isCheckingActive.value = true;
+    if (!silent) isCheckingActive.value = true;
     try {
       final row = await Supabase.instance.client
           .from(_table)
@@ -308,9 +363,9 @@ class HomeController extends GetxController {
       }
     } catch (e) {
       debugPrint('Active request check failed: $e');
-      activeRequest.value = null;
+      if (!silent) activeRequest.value = null;
     } finally {
-      isCheckingActive.value = false;
+      if (!silent) isCheckingActive.value = false;
     }
   }
 
@@ -793,6 +848,10 @@ class HomeController extends GetxController {
   Timer? _fareDebounce;
   int _fareRequestId = 0;
 
+  RealtimeChannel? _activeRideChannel;
+  StreamSubscription<AuthState>? _authSub;
+  Timer? _activePollTimer;
+
   // --------------------------------------------------
   // LIFECYCLE
   // --------------------------------------------------
@@ -801,6 +860,57 @@ class HomeController extends GetxController {
   void onInit() {
     super.onInit();
     refreshActiveRequest();
+    _startRealtimeActiveSync();
+    _authSub = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (data.session?.user != null) {
+        refreshActiveRequest();
+        _startRealtimeActiveSync();
+      } else {
+        _stopRealtimeActiveSync();
+        activeRequest.value = null;
+      }
+    });
+  }
+
+  void _startRealtimeActiveSync() {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+
+    _stopRealtimeActiveSync();
+    try {
+      _activeRideChannel = Supabase.instance.client
+          .channel('home_active_ride_${user.id}')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: _table,
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: user.id,
+            ),
+            callback: (_) => refreshActiveRequest(silent: true),
+          )
+          .subscribe();
+    } catch (e) {
+      debugPrint('HomeController realtime subscribe error: $e');
+    }
+
+    _activePollTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => refreshActiveRequest(silent: true),
+    );
+  }
+
+  void _stopRealtimeActiveSync() {
+    if (_activeRideChannel != null) {
+      try {
+        Supabase.instance.client.removeChannel(_activeRideChannel!);
+      } catch (_) {}
+      _activeRideChannel = null;
+    }
+    _activePollTimer?.cancel();
+    _activePollTimer = null;
   }
 
   // --------------------------------------------------
@@ -1145,7 +1255,7 @@ class HomeController extends GetxController {
   // ACTIVE-REQUEST CHECK
   // --------------------------------------------------
 
-  Future<void> refreshActiveRequest() async {
+  Future<void> refreshActiveRequest({bool silent = false}) async {
     User? user;
     try {
       user = Supabase.instance.client.auth.currentUser;
@@ -1157,7 +1267,7 @@ class HomeController extends GetxController {
       return;
     }
 
-    isCheckingActive.value = true;
+    if (!silent) isCheckingActive.value = true;
     try {
       final row = await Supabase.instance.client
           .from(_table)
@@ -1173,9 +1283,9 @@ class HomeController extends GetxController {
       }
     } catch (e) {
       debugPrint('Active request check failed: $e');
-      activeRequest.value = null;
+      if (!silent) activeRequest.value = null;
     } finally {
-      isCheckingActive.value = false;
+      if (!silent) isCheckingActive.value = false;
     }
   }
 
@@ -1596,6 +1706,8 @@ class HomeController extends GetxController {
   @override
   void onClose() {
     _fareDebounce?.cancel();
+    _authSub?.cancel();
+    _stopRealtimeActiveSync();
     super.onClose();
   }
 
