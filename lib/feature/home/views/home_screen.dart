@@ -40,6 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _pickupController = TextEditingController();
     _dropoffController = TextEditingController();
+    _controller = Get.put(HomeController());
 
     try {
       _locController = Get.put(LocationController());
@@ -53,10 +54,14 @@ class _HomeScreenState extends State<HomeScreen> {
       _locController = null;
     }
 
-    _controller = Get.put(HomeController());
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _controller.refreshActiveRequest();
+      if (mounted) {
+        _controller.refreshActiveRequest();
+        _controller.onLocationsChanged(
+          _pickupController.text,
+          _dropoffController.text,
+        );
+      }
     });
   }
 
@@ -65,6 +70,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (shared != null && shared.text != _pickupController.text) {
       shared.text = _pickupController.text;
     }
+    _controller.onLocationsChanged(
+      _pickupController.text,
+      _dropoffController.text,
+    );
   }
 
   void _syncDropoffToShared() {
@@ -72,6 +81,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (shared != null && shared.text != _dropoffController.text) {
       shared.text = _dropoffController.text;
     }
+    _controller.onLocationsChanged(
+      _pickupController.text,
+      _dropoffController.text,
+    );
   }
 
   @override
@@ -145,6 +158,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
 
     if (result != null && result.trim().isNotEmpty) {
+      _controller.setLocationPoint(
+        isPickup: isPickup,
+        address: result,
+        point: loc.mapCenter.value,
+      );
       textController.text = result;
       textController.selection = TextSelection.collapsed(
         offset: textController.text.length,
@@ -441,6 +459,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                 _pickTime(isMorning: true),
                             onEveningTimeTap: () =>
                                 _pickTime(isMorning: false),
+                            fareEstimate: _controller.fareEstimate.value,
+                            isCalculatingFare:
+                                _controller.isCalculatingFare.value,
                             onSearchPressed: _searchRide,
                           ),
                         ),

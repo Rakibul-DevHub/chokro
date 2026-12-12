@@ -1,10 +1,15 @@
 /**
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../riders/model/ride_request_model.dart';
 import '../controller/location_controller.dart';
+import '../services/fare_calculator.dart';
+import '../theme/home_theme.dart';
 import '../views/ride_request_screen.dart';
 
 class HomeController extends GetxController {
@@ -59,6 +64,20 @@ class HomeController extends GetxController {
   Rxn<Map<String, dynamic>>();
 
   final isCheckingActive = false.obs;
+
+  // --------------------------------------------------
+  // FARE ESTIMATION STATE
+  // --------------------------------------------------
+
+  final Rxn<LatLng> pickupLatLng = Rxn<LatLng>();
+  final Rxn<LatLng> dropoffLatLng = Rxn<LatLng>();
+  final RxBool isCalculatingFare = false.obs;
+  final Rxn<FareBreakdown> fareEstimate = Rxn<FareBreakdown>();
+
+  String _cachedPickupText = '';
+  String _cachedDropoffText = '';
+  Timer? _fareDebounce;
+  int _fareRequestId = 0;
 
   // --------------------------------------------------
   // LIFECYCLE
@@ -335,6 +354,20 @@ class HomeController extends GetxController {
       if (!shouldProceed) return;
     }
 
+    // Ensure fare is calculated and shown to the user before submitting.
+    if (fareEstimate.value == null ||
+        _cachedPickupText != pickupText ||
+        _cachedDropoffText != dropoffText) {
+      await _resolveCoordinatesForTexts(pickupText, dropoffText);
+    }
+
+    final confirmed = await _confirmFareBeforeSubmit(
+      pickupText: pickupText,
+      dropoffText: dropoffText,
+      fare: fareEstimate.value,
+    );
+    if (!confirmed) return;
+
     isSubmitting.value = true;
     try {
       final payload = <String, dynamic>{
@@ -370,7 +403,14 @@ class HomeController extends GetxController {
       if (activeRow != null) {
         try {
           final ride = RideRequest.fromJson(activeRow);
-          Get.to(() => RideRequestScreen(ride: ride));
+          Get.to(
+            () => RideRequestScreen(
+              ride: ride,
+              initialPickupLatLng: pickupLatLng.value,
+              initialDropoffLatLng: dropoffLatLng.value,
+              initialFare: fareEstimate.value,
+            ),
+          );
         } catch (e) {
           debugPrint('Failed to open RideRequestScreen: $e');
         }
@@ -433,6 +473,161 @@ class HomeController extends GetxController {
 
     if (choice != 'cancel') return false;
     return cancelActiveRequest();
+  }
+
+  Future<bool> _confirmFareBeforeSubmit({
+    required String pickupText,
+    required String dropoffText,
+    required FareBreakdown? fare,
+  }) async {
+    final result = await Get.dialog<bool>(
+      AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Confirm Ride & Fare',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${rideTypeLabel.replaceAll('_', ' ').toUpperCase()} • '
+              '${(vehicleTypeLabel ?? 'car').toUpperCase()}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: HomeColors.label,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'From: $pickupText',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'To: $dropoffText',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 14),
+            if (fare != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: HomeColors.lightGreenBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${fare.distanceKm.toStringAsFixed(1)} km • '
+                          '~${fare.durationMinutes} min',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: HomeColors.text,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            if (fare.isCarpooling) ...[
+                              Text(
+                                '৳${fare.actualFare}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: HomeColors.label,
+                                  decoration: TextDecoration.lineThrough,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Text(
+                              '৳${fare.finalFare}',
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: HomeColors.text,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (fare.isCarpooling) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Carpool 80% fare applied (You save ৳${fare.carpoolDiscount})',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: HomeColors.green,
+                        ),
+                      ),
+                    ],
+                    if (fare.surgeLabel != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Dynamic pricing: ${fare.surgeLabel}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Text(
+                      'Base ৳${fare.baseFare.round()} • '
+                      'Dist ৳${fare.distanceFare.round()} • '
+                      'Time ৳${fare.timeFare.round()} • '
+                      'Fees/Tolls ৳${(fare.platformFee + fare.tollFee).round()}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: HomeColors.label,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              const Text(
+                'Distance could not be resolved for these addresses. '
+                'You can still post the request.',
+                style: TextStyle(fontSize: 12.5, color: HomeColors.label),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(result: false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: HomeColors.green,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () => Get.back(result: true),
+            child: const Text('Confirm & Post'),
+          ),
+        ],
+      ),
+      barrierDismissible: false,
+    );
+    return result == true;
   }
 
   // --------------------------------------------------
@@ -513,12 +708,17 @@ class HomeController extends GetxController {
 
 
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../riders/model/ride_request_model.dart';
 import '../controller/location_controller.dart';
+import '../services/fare_calculator.dart';
+import '../theme/home_theme.dart';
 import '../views/ride_request_screen.dart';
 
 class HomeController extends GetxController {
@@ -575,6 +775,20 @@ class HomeController extends GetxController {
   final isCheckingActive = false.obs;
 
   // --------------------------------------------------
+  // FARE ESTIMATION STATE
+  // --------------------------------------------------
+
+  final Rxn<LatLng> pickupLatLng = Rxn<LatLng>();
+  final Rxn<LatLng> dropoffLatLng = Rxn<LatLng>();
+  final RxBool isCalculatingFare = false.obs;
+  final Rxn<FareBreakdown> fareEstimate = Rxn<FareBreakdown>();
+
+  String _cachedPickupText = '';
+  String _cachedDropoffText = '';
+  Timer? _fareDebounce;
+  int _fareRequestId = 0;
+
+  // --------------------------------------------------
   // LIFECYCLE
   // --------------------------------------------------
 
@@ -624,15 +838,20 @@ class HomeController extends GetxController {
       // Women Mode is Intercity-only, so force it off elsewhere.
       isWomenOnly.value = false;
     }
+    _recalculateFareFromPoints();
   }
 
   void selectVehicle(int index) {
     selectedVehicle.value = index;
     // Women Mode is not tied to the vehicle any more (Intercity only),
     // so this no longer touches isWomenOnly.
+    _recalculateFareFromPoints();
   }
 
-  void selectPoolType(int index) => selectedPoolType.value = index;
+  void selectPoolType(int index) {
+    selectedPoolType.value = index;
+    _recalculateFareFromPoints();
+  }
 
   void setWomenOnly(bool value) {
     // Guard: Women Mode is only valid for Intercity.
@@ -652,9 +871,149 @@ class HomeController extends GetxController {
 
   void setEndDate(DateTime date) => endDate.value = date;
 
-  void setMorningPickupTime(TimeOfDay? time) => morningPickupTime.value = time;
+  void setMorningPickupTime(TimeOfDay? time) {
+    morningPickupTime.value = time;
+    _recalculateFareFromPoints();
+  }
 
   void setEveningPickupTime(TimeOfDay? time) => eveningPickupTime.value = time;
+
+  // --------------------------------------------------
+  // FARE ESTIMATION
+  // --------------------------------------------------
+
+  void setLocationPoint({
+    required bool isPickup,
+    required String address,
+    LatLng? point,
+  }) {
+    final trimmed = address.trim();
+    if (isPickup) {
+      _cachedPickupText = trimmed;
+      pickupLatLng.value = point;
+    } else {
+      _cachedDropoffText = trimmed;
+      dropoffLatLng.value = point;
+    }
+    _recalculateFareFromPoints();
+  }
+
+  void onLocationsChanged(String pickup, String dropoff) {
+    final p = pickup.trim();
+    final d = dropoff.trim();
+
+    _fareDebounce?.cancel();
+
+    if (p.isEmpty ||
+        d.isEmpty ||
+        p.startsWith('Finding') ||
+        d.startsWith('Finding')) {
+      isCalculatingFare.value = false;
+      fareEstimate.value = null;
+      return;
+    }
+
+    final pickupCached = p == _cachedPickupText && pickupLatLng.value != null;
+    final dropoffCached =
+        d == _cachedDropoffText && dropoffLatLng.value != null;
+
+    if (pickupCached && dropoffCached) {
+      _recalculateFareFromPoints();
+      return;
+    }
+
+    final reqId = ++_fareRequestId;
+    isCalculatingFare.value = true;
+
+    _fareDebounce = Timer(const Duration(milliseconds: 700), () async {
+      await _resolveCoordinatesForTexts(p, d, reqId: reqId);
+    });
+  }
+
+  Future<void> _resolveCoordinatesForTexts(
+    String pickup,
+    String dropoff, {
+    int? reqId,
+  }) async {
+    final activeReqId = reqId ?? ++_fareRequestId;
+    final pickupCached =
+        pickup == _cachedPickupText && pickupLatLng.value != null;
+    final dropoffCached =
+        dropoff == _cachedDropoffText && dropoffLatLng.value != null;
+
+    if (pickupCached && dropoffCached) {
+      isCalculatingFare.value = false;
+      _recalculateFareFromPoints();
+      return;
+    }
+
+    isCalculatingFare.value = true;
+    LatLng? nextPickup = pickupCached ? pickupLatLng.value : null;
+    LatLng? nextDropoff = dropoffCached ? dropoffLatLng.value : null;
+
+    if (nextPickup == null) {
+      nextPickup = await _geocodeAddress(pickup);
+    }
+    if (activeReqId != _fareRequestId) return;
+
+    if (nextDropoff == null) {
+      nextDropoff = await _geocodeAddress(dropoff);
+    }
+    if (activeReqId != _fareRequestId) return;
+
+    _cachedPickupText = pickup;
+    _cachedDropoffText = dropoff;
+    pickupLatLng.value = nextPickup;
+    dropoffLatLng.value = nextDropoff;
+    isCalculatingFare.value = false;
+    _recalculateFareFromPoints();
+  }
+
+  Future<LatLng?> _geocodeAddress(String query) async {
+    final loc = locController;
+    if (loc == null) return null;
+
+    try {
+      final list = await loc.searchPlacesOnce(query);
+      final point = _firstLatLng(list);
+      if (point != null) return point;
+
+      // Fallback with Dhaka context for short/local place names.
+      if (!query.toLowerCase().contains('dhaka')) {
+        final dhakaList = await loc.searchPlacesOnce('$query, Dhaka');
+        return _firstLatLng(dhakaList);
+      }
+    } catch (e) {
+      debugPrint('Nominatim geocode error: $e');
+    }
+    return null;
+  }
+
+  LatLng? _firstLatLng(List<Map<String, dynamic>> places) {
+    if (places.isEmpty) return null;
+    final first = places.first;
+    final lat = double.tryParse(first['lat']?.toString() ?? '');
+    final lon = double.tryParse(first['lon']?.toString() ?? '');
+    if (lat == null || lon == null) return null;
+    return LatLng(lat, lon);
+  }
+
+  void _recalculateFareFromPoints() {
+    final p = pickupLatLng.value;
+    final d = dropoffLatLng.value;
+    if (p == null || d == null) {
+      fareEstimate.value = null;
+      return;
+    }
+
+    fareEstimate.value = FareCalculator.calculateFromPoints(
+      pickup: p,
+      dropoff: d,
+      rideType: rideTypeLabel,
+      vehicleType: vehicleTypeLabel ?? 'car',
+      pickupTime: morningPickupTime.value,
+    );
+  }
 
   // --------------------------------------------------
   // AI AGENT PAYLOAD
@@ -856,6 +1215,20 @@ class HomeController extends GetxController {
       if (!shouldProceed) return;
     }
 
+    // Ensure fare is calculated and shown to the user before submitting.
+    if (fareEstimate.value == null ||
+        _cachedPickupText != pickupText ||
+        _cachedDropoffText != dropoffText) {
+      await _resolveCoordinatesForTexts(pickupText, dropoffText);
+    }
+
+    final confirmed = await _confirmFareBeforeSubmit(
+      pickupText: pickupText,
+      dropoffText: dropoffText,
+      fare: fareEstimate.value,
+    );
+    if (!confirmed) return;
+
     isSubmitting.value = true;
     try {
       final payload = <String, dynamic>{
@@ -891,7 +1264,14 @@ class HomeController extends GetxController {
       if (activeRow != null) {
         try {
           final ride = RideRequest.fromJson(activeRow);
-          Get.to(() => RideRequestScreen(ride: ride));
+          Get.to(
+            () => RideRequestScreen(
+              ride: ride,
+              initialPickupLatLng: pickupLatLng.value,
+              initialDropoffLatLng: dropoffLatLng.value,
+              initialFare: fareEstimate.value,
+            ),
+          );
         } catch (e) {
           debugPrint('Failed to open RideRequestScreen: $e');
         }
@@ -954,6 +1334,161 @@ class HomeController extends GetxController {
 
     if (choice != 'cancel') return false;
     return cancelActiveRequest();
+  }
+
+  Future<bool> _confirmFareBeforeSubmit({
+    required String pickupText,
+    required String dropoffText,
+    required FareBreakdown? fare,
+  }) async {
+    final result = await Get.dialog<bool>(
+      AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Confirm Ride & Fare',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${rideTypeLabel.replaceAll('_', ' ').toUpperCase()} • '
+              '${(vehicleTypeLabel ?? 'car').toUpperCase()}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: HomeColors.label,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'From: $pickupText',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'To: $dropoffText',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 14),
+            if (fare != null)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: HomeColors.lightGreenBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${fare.distanceKm.toStringAsFixed(1)} km • '
+                          '~${fare.durationMinutes} min',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: HomeColors.text,
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            if (fare.isCarpooling) ...[
+                              Text(
+                                '৳${fare.actualFare}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: HomeColors.label,
+                                  decoration: TextDecoration.lineThrough,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Text(
+                              '৳${fare.finalFare}',
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: HomeColors.text,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (fare.isCarpooling) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Carpool 80% fare applied (You save ৳${fare.carpoolDiscount})',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: HomeColors.green,
+                        ),
+                      ),
+                    ],
+                    if (fare.surgeLabel != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Dynamic pricing: ${fare.surgeLabel}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Text(
+                      'Base ৳${fare.baseFare.round()} • '
+                      'Dist ৳${fare.distanceFare.round()} • '
+                      'Time ৳${fare.timeFare.round()} • '
+                      'Fees/Tolls ৳${(fare.platformFee + fare.tollFee).round()}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: HomeColors.label,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              const Text(
+                'Distance could not be resolved for these addresses. '
+                'You can still post the request.',
+                style: TextStyle(fontSize: 12.5, color: HomeColors.label),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(result: false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: HomeColors.green,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () => Get.back(result: true),
+            child: const Text('Confirm & Post'),
+          ),
+        ],
+      ),
+      barrierDismissible: false,
+    );
+    return result == true;
   }
 
   // --------------------------------------------------
@@ -1043,6 +1578,17 @@ class HomeController extends GetxController {
 
     morningPickupTime.value = null;
     eveningPickupTime.value = null;
+    pickupLatLng.value = null;
+    dropoffLatLng.value = null;
+    fareEstimate.value = null;
+    _cachedPickupText = '';
+    _cachedDropoffText = '';
+  }
+
+  @override
+  void onClose() {
+    _fareDebounce?.cancel();
+    super.onClose();
   }
 
   String _formatTimeForDb(TimeOfDay time) =>

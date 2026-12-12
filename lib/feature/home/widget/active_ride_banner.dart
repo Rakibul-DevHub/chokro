@@ -45,9 +45,7 @@ class _ActiveRideBannerState extends State<ActiveRideBanner> {
     }
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ride.status.trim().toLowerCase() == 'searching'
-            ? RideRequestScreen(ride: ride)
-            : RideDetailScreen(ride: ride),
+        builder: (_) => RideRequestScreen(ride: ride),
       ),
     );
   }
