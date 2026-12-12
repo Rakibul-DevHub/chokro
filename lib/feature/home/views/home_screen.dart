@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
+import '../../../core/services/ride_notification_service.dart';
 import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
 import '../theme/home_theme.dart';
@@ -56,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        RideNotificationService.instance.requestPermission();
         _controller.refreshActiveRequest();
         _controller.onLocationsChanged(
           _pickupController.text,

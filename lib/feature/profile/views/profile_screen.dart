@@ -72,12 +72,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       _auth.refreshProfile();
                     },
                   ),
-                  _buildSettingsTile(
-                    Icons.account_balance_wallet_outlined,
-                    'Payment Methods',
-                    'bKash, Nagad, Cards',
-                    onTap: () => Get.to(() => const PaymentMethodsScreen()),
-                  ),
+                  // _buildSettingsTile(
+                  //   Icons.account_balance_wallet_outlined,
+                  //   'Payment Methods',
+                  //   'bKash, Nagad, Cards',
+                  //   onTap: () => Get.to(() => const PaymentMethodsScreen()),
+                  // ),
                   _buildSettingsTile(
                     Icons.location_on_outlined,
                     'Saved Addresses',

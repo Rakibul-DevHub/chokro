@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/services/ride_notification_service.dart';
 import '../../riders/model/ride_request_model.dart';
 import '../../riders/views/ride_detail_screen.dart';
 import '../controller/home_controller.dart';
@@ -241,6 +242,8 @@ class _RideRequestScreenState extends State<RideRequestScreen>
 
     final status = updated.status.trim().toLowerCase();
     if (_isWaitingForDriver(status)) return;
+
+    RideNotificationService.instance.notifyIfStatusChanged(row);
 
     _hasTransitioned = true;
     _rideStreamSub?.cancel();

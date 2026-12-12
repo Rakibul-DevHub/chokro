@@ -4,6 +4,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:get/get.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'core/services/ride_notification_service.dart';
 import 'feature/splash/views/splash_screen.dart';
 
 Future<void> main() async {
@@ -20,6 +21,8 @@ Future<void> main() async {
     url: 'https://bforjrsbilzccgcfspjv.supabase.co',
     anonKey: dotenv.env['SUPABASE_ANON_KEY'] ?? '',
   );
+
+  await RideNotificationService.instance.init();
 
   runApp(const MyApp());
 }

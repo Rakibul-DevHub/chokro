@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/services/ride_notification_service.dart';
 import '../../riders/model/ride_request_model.dart';
 import '../controller/location_controller.dart';
 import '../services/fare_calculator.dart';
@@ -302,6 +303,9 @@ class HomeController extends GetxController {
           .limit(1)
           .maybeSingle();
       activeRequest.value = row;
+      if (row != null) {
+        RideNotificationService.instance.notifyIfStatusChanged(row);
+      }
     } catch (e) {
       debugPrint('Active request check failed: $e');
       activeRequest.value = null;
@@ -715,6 +719,7 @@ import 'package:get/get.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/services/ride_notification_service.dart';
 import '../../riders/model/ride_request_model.dart';
 import '../controller/location_controller.dart';
 import '../services/fare_calculator.dart';
@@ -1163,6 +1168,9 @@ class HomeController extends GetxController {
           .limit(1)
           .maybeSingle();
       activeRequest.value = row;
+      if (row != null) {
+        RideNotificationService.instance.notifyIfStatusChanged(row);
+      }
     } catch (e) {
       debugPrint('Active request check failed: $e');
       activeRequest.value = null;
