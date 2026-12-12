@@ -101,6 +101,53 @@ class StorageService {
     }
   }
 
+  // --- AI SAVED TRIPS (FUTURE CALL) ---
+  static Future<void> saveAiTripPresets(
+    String userId,
+    List<Map<String, dynamic>> presets,
+  ) async {
+    await _storage.write(
+      key: 'ai_saved_trips_$userId',
+      value: jsonEncode(presets),
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>?> getAiTripPresets(
+    String userId,
+  ) async {
+    try {
+      final raw = await _storage.read(key: 'ai_saved_trips_$userId');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // --- AI LEARNED PREFERENCES & PLACE ALIASES ---
+  static Future<void> saveAiLearnedProfile(
+    String userId,
+    Map<String, dynamic> profile,
+  ) async {
+    await _storage.write(
+      key: 'ai_learned_profile_$userId',
+      value: jsonEncode(profile),
+    );
+  }
+
+  static Future<Map<String, dynamic>?> getAiLearnedProfile(
+    String userId,
+  ) async {
+    try {
+      final raw = await _storage.read(key: 'ai_learned_profile_$userId');
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // --- CLEANUP ---
   static Future<void> clear() async {
     await _storage.delete(key: _accessTokenKey);

@@ -457,6 +457,15 @@ class HomeController extends GetxController {
       debugPrint('Ride search inserted: $response');
       await refreshActiveRequest();
 
+      // Clear location inputs & cached coordinates so old locations don't stick.
+      locController?.pickupController.clear();
+      locController?.dropoffController.clear();
+      pickupLatLng.value = null;
+      dropoffLatLng.value = null;
+      fareEstimate.value = null;
+      _cachedPickupText = '';
+      _cachedDropoffText = '';
+
       final activeRow = activeRequest.value ??
           (response.isNotEmpty ? response.first : null);
       if (activeRow != null) {
@@ -1377,6 +1386,15 @@ class HomeController extends GetxController {
       debugPrint('Ride search inserted: $response');
       await refreshActiveRequest();
 
+      // Clear location inputs & cached coordinates so old locations don't stick.
+      locController?.pickupController.clear();
+      locController?.dropoffController.clear();
+      pickupLatLng.value = null;
+      dropoffLatLng.value = null;
+      fareEstimate.value = null;
+      _cachedPickupText = '';
+      _cachedDropoffText = '';
+
       final activeRow = activeRequest.value ??
           (response.isNotEmpty ? response.first : null);
       if (activeRow != null) {
@@ -1696,6 +1714,8 @@ class HomeController extends GetxController {
 
     morningPickupTime.value = null;
     eveningPickupTime.value = null;
+    locController?.pickupController.clear();
+    locController?.dropoffController.clear();
     pickupLatLng.value = null;
     dropoffLatLng.value = null;
     fareEstimate.value = null;
