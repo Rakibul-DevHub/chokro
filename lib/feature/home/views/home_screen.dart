@@ -27,16 +27,11 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   late final HomeController _controller;
 
-  // Local controllers used by RideForm. They are the authoritative source
-  // for what the user sees in the text fields and are kept in sync with the
-  // LocationController's controllers.
   late final TextEditingController _pickupController;
   late final TextEditingController _dropoffController;
 
   LocationController? _locController;
 
-  // Guards against re-entrant "use current location" calls when both
-  // pickup and dropoff request a GPS fix in the same booking.
   Future<String?>? _pendingLocationResolve;
 
   @override
@@ -46,16 +41,12 @@ class _HomeScreenState extends State<HomeScreen> {
     _pickupController = TextEditingController();
     _dropoffController = TextEditingController();
 
-    // Try to attach the shared LocationController.
     try {
       _locController = Get.put(LocationController());
 
-      // Seed initial values from the shared controller (if any).
       _pickupController.text = _locController!.pickupController.text;
       _dropoffController.text = _locController!.dropoffController.text;
 
-      // Keep the shared controllers in sync so other parts of the app
-      // that read them (e.g. LocationController.init) stay correct.
       _pickupController.addListener(_syncPickupToShared);
       _dropoffController.addListener(_syncDropoffToShared);
     } catch (_) {
@@ -64,8 +55,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _controller = Get.put(HomeController());
 
-    // Refresh the active-request banner when we return to this screen
-    // (e.g. after cancelling from the Rides tab).
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _controller.refreshActiveRequest();
     });
@@ -87,7 +76,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
-    // Only dispose the controllers we created ourselves.
     _pickupController.removeListener(_syncPickupToShared);
     _dropoffController.removeListener(_syncDropoffToShared);
     _pickupController.dispose();
@@ -123,15 +111,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _pickTime({required bool isMorning}) async {
     final initial = isMorning
-        ? _controller.morningPickupTime.value
-        : _controller.eveningPickupTime.value;
-    final picked = await showTimePicker(context: context, initialTime: initial);
-    if (picked != null) {
-      if (isMorning) {
-        _controller.setMorningPickupTime(picked);
-      } else {
-        _controller.setEveningPickupTime(picked);
-      }
+        ? (_controller.morningPickupTime.value ??
+        const TimeOfDay(hour: 8, minute: 0))
+        : (_controller.eveningPickupTime.value ??
+        const TimeOfDay(hour: 18, minute: 0));
+
+    final picked =
+    await showTimePicker(context: context, initialTime: initial);
+
+    if (isMorning) {
+      _controller.setMorningPickupTime(picked);
+    } else {
+      _controller.setEveningPickupTime(picked);
     }
   }
 
@@ -142,7 +133,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final textController =
     isPickup ? _pickupController : _dropoffController;
 
-    // Seed the picker with whatever the user typed.
     loc.searchQuery.value = textController.text;
 
     final result = await Get.to<String>(
@@ -155,8 +145,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
 
     if (result != null && result.trim().isNotEmpty) {
-      // Write the picked address into the controller that RideForm is
-      // actually rendering.
       textController.text = result;
       textController.selection = TextSelection.collapsed(
         offset: textController.text.length,
@@ -175,16 +163,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // --------------------------------------------------
-  // AI AGENT PAYLOAD  →  FORM STATE  →  SEARCH
-  // --------------------------------------------------
-
   Future<void> _applyAgentBookingJson(Map<String, dynamic> data) async {
     if (!mounted) return;
 
     _controller.applyAgentBookingJson(data);
 
-    // 1. Named locations first (fast path).
     final pickupText = data['pickup_location']?.toString();
     if (pickupText != null && pickupText.trim().isNotEmpty) {
       _pickupController.text = pickupText.trim();
@@ -194,7 +177,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _dropoffController.text = dropoffText.trim();
     }
 
-    // 2. Current-location hints — resolve through the map/GPS controller.
     final needsPickup = data['pickup_use_current_location'] == true;
     final needsDropoff = data['dropoff_use_current_location'] == true;
 
@@ -233,10 +215,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    // 3. Auto-submit if requested. Never silently drop the booking.
     if (data['auto_submit'] != true) return;
 
-    // 3a. Respect an existing active search — don't fight it.
     await _controller.refreshActiveRequest();
     if (!mounted) return;
 
@@ -255,7 +235,6 @@ class _HomeScreenState extends State<HomeScreen> {
     final dropoff = _dropoffController.text.trim();
 
     if (pickup.isEmpty || dropoff.isEmpty) {
-      // A required field is still missing (likely GPS failure).
       final reason = pickupResolveError ?? dropoffResolveError;
       Get.snackbar(
         'Booking needs a location',
@@ -270,30 +249,20 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (_controller.isSubmitting.value) {
-      // A manual submit is already in-flight; don't double-insert.
       return;
     }
 
     _searchRide();
   }
 
-  /// Resolves the device's current position to a human-readable address.
-  ///
-  /// Reuses the cached `LocationController.currentAddress` if it's usable;
-  /// otherwise triggers `getCurrentLocation()` once and waits for the
-  /// reverse geocoder to populate the address. Concurrent calls share the
-  /// same in-flight future.
   Future<String?> _resolveCurrentLocationAddress() {
     final loc = _locController;
     if (loc == null) return Future.value(null);
 
-    // Prefer a cached address, but only if it looks like a real one
-    // (not the default "Select your location" placeholder).
     if (_isUsableAddress(loc.currentAddress.value)) {
       return Future.value(loc.currentAddress.value);
     }
 
-    // Deduplicate concurrent requests.
     final pending = _pendingLocationResolve;
     if (pending != null) return pending;
 
@@ -320,7 +289,6 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_isUsableAddress(addr)) finish(addr);
     });
 
-    // Give GPS + reverse geocoding up to 25 seconds.
     timeout = Timer(const Duration(seconds: 25), () => finish(null));
 
     unawaited(
@@ -348,11 +316,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
-
-  // --------------------------------------------------
-  // BUILD
-  // --------------------------------------------------
-
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -367,8 +330,7 @@ class _HomeScreenState extends State<HomeScreen> {
               final bool isFullMonth =
                   isCarpooling && _controller.selectedPoolType.value == 1;
               final bool showWomenOnly =
-                  _controller.selectedVehicle.value == 1 ||
-                      _controller.selectedVehicle.value == 2;
+                  _controller.selectedRideType.value == 2;
 
               final active = _controller.activeRequest.value;
 
@@ -452,8 +414,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const SizedBox(height: 16),
                     ],
-                    // The whole form is inert while an active search exists.
-                    // The banner above tells the user how to clear it.
                     Opacity(
                       opacity: active != null ? 0.55 : 1.0,
                       child: IgnorePointer(
