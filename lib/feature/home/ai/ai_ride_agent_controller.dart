@@ -711,6 +711,16 @@ class AiRideAgentController extends GetxController {
     }
   }
 
+  Future<void> cancelListeningWithoutSend() async {
+    _speechSessionActive = false;
+    isListening.value = false;
+    _stopPulse();
+    liveTranscript.value = '';
+    try {
+      await _speech.stop();
+    } catch (_) {}
+  }
+
   void _finishListeningSession() {
     if (!_speechSessionActive) return;
 
@@ -3492,6 +3502,16 @@ class AiRideAgentController extends GetxController {
       lastSpeechError.value = e.toString();
       statusText.value = 'Could not start microphone: $e';
     }
+  }
+
+  Future<void> cancelListeningWithoutSend() async {
+    _speechSessionActive = false;
+    isListening.value = false;
+    _stopPulse();
+    liveTranscript.value = '';
+    try {
+      await _speech.stop();
+    } catch (_) {}
   }
 
   void _finishListeningSession() {

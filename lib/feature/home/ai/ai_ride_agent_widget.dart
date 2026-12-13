@@ -848,6 +848,11 @@ class _AgentSheetState extends State<_AgentSheet> {
                     minLines: 1,
                     maxLines: 4,
                     textInputAction: TextInputAction.send,
+                    onChanged: (v) {
+                      if (c.liveTranscript.value != v) {
+                        c.liveTranscript.value = v;
+                      }
+                    },
                     decoration: InputDecoration(
                       hintText: isBn
                           ? 'কমান্ড লিখুন বা মাইকে বলুন…'
@@ -867,7 +872,7 @@ class _AgentSheetState extends State<_AgentSheet> {
                           final t = _textController.text.trim();
                           if (t.isEmpty) return;
                           _textController.clear();
-                          c.liveTranscript.value = '';
+                          await c.cancelListeningWithoutSend();
                           await c.buildBookingJsonFromText(t);
                         },
                       ),
@@ -876,7 +881,7 @@ class _AgentSheetState extends State<_AgentSheet> {
                       final t = v.trim();
                       if (t.isEmpty) return;
                       _textController.clear();
-                      c.liveTranscript.value = '';
+                      await c.cancelListeningWithoutSend();
                       await c.buildBookingJsonFromText(t);
                     },
                   ),
