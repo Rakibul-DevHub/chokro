@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../controller/auth_controller.dart';
-import 'otp_screen.dart'; // 👈 OTP স্ক্রিনের সঠিক পাথ
+import 'otp_screen.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -15,8 +15,8 @@ class _SignupScreenState extends State<SignupScreen> {
   final _formKey = GlobalKey<FormState>();
 
   // ডেমো টেস্টিংয়ের সুবিধার্থে ডিফল্ট ভ্যালু দেওয়া আছে, চাইলে খালিও করতে পারেন
-  final _nameController = TextEditingController(text: "Tanvir");
-  final _mobileController = TextEditingController(text: "01960630334");
+  final _nameController = TextEditingController(/*text: "Tanvir"*/);
+  final _mobileController = TextEditingController(/*text: "01960630334"*/);
 
   final AuthController _authController = Get.put(AuthController());
 
