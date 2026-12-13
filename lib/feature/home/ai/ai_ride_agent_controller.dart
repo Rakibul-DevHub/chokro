@@ -6,9 +6,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/services/storage_service.dart';
+import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
+import '../services/fare_calculator.dart';
 import 'ai_ride_agent_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
@@ -56,6 +61,13 @@ class AiRideAgentController extends GetxController {
   final RxList<AiChatMessage> conversation = <AiChatMessage>[].obs;
   final RxMap<String, dynamic> bookingData = <String, dynamic>{}.obs;
   final Rxn<JsonMap> generatedJson = Rxn<JsonMap>();
+  final RxList<JsonMap> savedTrips = <JsonMap>[].obs;
+  final Rxn<JsonMap> pendingScheduledBooking = Rxn<JsonMap>();
+  final RxInt scheduledRemainingSeconds = 0.obs;
+  Timer? _scheduledTimer;
+
+  JsonMap _learnedProfile = {};
+  List<JsonMap> _userSavedAddresses = const [];
 
   final RxBool awaitingConfirmation = false.obs;
   final RxBool bookingConfirmed = false.obs;
@@ -120,6 +132,10 @@ class AiRideAgentController extends GetxController {
     // Airport
     'এয়ার পোর্ট': 'এয়ারপোর্ট',
     'এ্যারোপোর্ট': 'এয়ারপোর্ট',
+    // Ride type STT mishearings
+    'রাইট স্যার': 'রাইড শেয়ার',
+    'রাইট শেয়ার': 'রাইড শেয়ার',
+    'রাইদ শেয়ার': 'রাইড শেয়ার',
   };
 
   // -------------------- LIFECYCLE --------------------
@@ -130,10 +146,249 @@ class AiRideAgentController extends GetxController {
     _initDefaultButtonPosition();
     unawaited(_configureTts());
     unawaited(initSpeech());
+    unawaited(_loadSavedTrips());
+    unawaited(_loadLearnedProfile());
+    unawaited(_restorePendingScheduledBooking());
+  }
+
+  Future<void> _restorePendingScheduledBooking() async {
+    final saved = await StorageService.getPendingScheduledBooking(_currentUserId);
+    if (saved == null) return;
+
+    final targetIso = saved['target_post_iso']?.toString() ?? '';
+    final target = DateTime.tryParse(targetIso);
+    if (target == null) {
+      await StorageService.clearPendingScheduledBooking(_currentUserId);
+      return;
+    }
+
+    final remaining = target.difference(DateTime.now()).inSeconds;
+    if (remaining <= 0) {
+      pendingScheduledBooking.value = saved;
+      await postScheduledNow();
+    } else {
+      _startScheduledCountdownTo(saved, target);
+    }
+  }
+
+  Future<void> _loadLearnedProfile() async {
+    final profile = await StorageService.getAiLearnedProfile(_currentUserId);
+    if (profile != null) {
+      _learnedProfile = Map<String, dynamic>.from(profile);
+    }
+    final addresses = await StorageService.getSavedAddresses(_currentUserId);
+    if (addresses != null) {
+      _userSavedAddresses = addresses;
+    }
+  }
+
+  Future<void> _recordLearnedPreferences(JsonMap finalized) async {
+    final rideCounts = Map<String, int>.from(
+      (_learnedProfile['ride_type_counts'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+          ) ??
+          {},
+    );
+    final vehicleCounts = Map<String, int>.from(
+      (_learnedProfile['vehicle_counts'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+          ) ??
+          {},
+    );
+
+    final ride = finalized['ride_type']?.toString();
+    if (ride != null && ride.isNotEmpty) {
+      rideCounts[ride] = (rideCounts[ride] ?? 0) + 1;
+    }
+    final vehicle = finalized['vehicle_type']?.toString();
+    if (vehicle != null && vehicle.isNotEmpty && ride != 'intercity') {
+      vehicleCounts[vehicle] = (vehicleCounts[vehicle] ?? 0) + 1;
+    }
+
+    _learnedProfile['ride_type_counts'] = rideCounts;
+    _learnedProfile['vehicle_counts'] = vehicleCounts;
+
+    final topRide = _topKeyWithMinCount(rideCounts, minCount: 2);
+    if (topRide != null) _learnedProfile['preferred_ride_type'] = topRide;
+
+    final topVehicle = _topKeyWithMinCount(vehicleCounts, minCount: 2);
+    if (topVehicle != null) _learnedProfile['preferred_vehicle'] = topVehicle;
+
+    await StorageService.saveAiLearnedProfile(_currentUserId, _learnedProfile);
+  }
+
+  String? _topKeyWithMinCount(Map<String, int> counts, {required int minCount}) {
+    String? bestKey;
+    int bestCount = minCount - 1;
+    counts.forEach((key, count) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestKey = key;
+      }
+    });
+    return bestKey;
+  }
+
+  Future<void> _recordLearnedPlaceAlias(
+    String spokenName,
+    String displayName,
+    double lat,
+    double lng,
+  ) async {
+    final key = spokenName.trim().toLowerCase();
+    if (key.isEmpty) return;
+
+    final aliases = Map<String, dynamic>.from(
+      (_learnedProfile['place_aliases'] as Map?) ?? {},
+    );
+    aliases[key] = {
+      'display_name': displayName,
+      'lat': lat,
+      'lng': lng,
+    };
+    if (aliases.length > 30) {
+      aliases.remove(aliases.keys.first);
+    }
+    _learnedProfile['place_aliases'] = aliases;
+    await StorageService.saveAiLearnedProfile(_currentUserId, _learnedProfile);
+  }
+
+  JsonMap _buildLearnedContext() {
+    final out = <String, dynamic>{};
+    if (_learnedProfile['preferred_ride_type'] != null) {
+      out['preferred_ride_type'] = _learnedProfile['preferred_ride_type'];
+    }
+    if (_learnedProfile['preferred_vehicle'] != null) {
+      out['preferred_vehicle'] = _learnedProfile['preferred_vehicle'];
+    }
+    final savedMap = <String, String>{};
+    for (final item in _userSavedAddresses) {
+      final label = item['label']?.toString().trim() ?? '';
+      final addr = item['address']?.toString().trim() ?? '';
+      if (label.isNotEmpty && addr.isNotEmpty) {
+        savedMap[label] = addr;
+      }
+    }
+    if (savedMap.isNotEmpty) {
+      out['saved_addresses'] = savedMap;
+    }
+    return out;
+  }
+
+  String get _currentUserId {
+    try {
+      return Supabase.instance.client.auth.currentUser?.id ?? 'guest';
+    } catch (_) {
+      return 'guest';
+    }
+  }
+
+  Future<void> _loadSavedTrips() async {
+    final stored = await StorageService.getAiTripPresets(_currentUserId);
+    if (stored != null) {
+      savedTrips.value = stored;
+    }
+  }
+
+  Future<void> _persistSavedTrips() async {
+    await StorageService.saveAiTripPresets(_currentUserId, savedTrips.toList());
+  }
+
+  Future<void> saveTripPreset(JsonMap source, {bool announce = false}) async {
+    final rideType = source['ride_type']?.toString();
+    final pickup = (source['pickup_location'] ??
+            source['pickup_verified_address'] ??
+            '')
+        .toString()
+        .trim();
+    final dropoff = (source['dropoff_location'] ??
+            source['dropoff_verified_address'] ??
+            '')
+        .toString()
+        .trim();
+    if (rideType == null || pickup.isEmpty || dropoff.isEmpty) return;
+
+    final preset = <String, dynamic>{
+      'ride_type': rideType,
+      if (source['pool_type'] != null) 'pool_type': source['pool_type'],
+      if (source['vehicle_type'] != null)
+        'vehicle_type': source['vehicle_type'],
+      if (source['women_only'] == true) 'women_only': true,
+      'pickup_location': pickup,
+      'dropoff_location': dropoff,
+      if (source['pickup_lat'] != null) 'pickup_lat': source['pickup_lat'],
+      if (source['pickup_lng'] != null) 'pickup_lng': source['pickup_lng'],
+      if (source['dropoff_lat'] != null) 'dropoff_lat': source['dropoff_lat'],
+      if (source['dropoff_lng'] != null) 'dropoff_lng': source['dropoff_lng'],
+      if (source['schedule_time'] != null)
+        'schedule_time': source['schedule_time'],
+      'saved_at': DateTime.now().toIso8601String(),
+    };
+
+    savedTrips.removeWhere(
+      (e) =>
+          e['ride_type'] == rideType &&
+          (e['pickup_location']?.toString().toLowerCase() ?? '') ==
+              pickup.toLowerCase() &&
+          (e['dropoff_location']?.toString().toLowerCase() ?? '') ==
+              dropoff.toLowerCase(),
+    );
+    savedTrips.insert(0, preset);
+    if (savedTrips.length > 10) {
+      savedTrips.removeRange(10, savedTrips.length);
+    }
+    await _persistSavedTrips();
+
+    if (announce) {
+      final msg = selectedLocale.value == 'bn_BD'
+          ? 'ভবিষ্যতের জন্য ট্রিপটি সেভ করা হয়েছে: $pickup → $dropoff।'
+          : 'Saved trip for future calls: $pickup → $dropoff.';
+      await _emitAssistantMessage(msg);
+    }
+  }
+
+  Future<void> recallSavedTrip(JsonMap preset) async {
+    bookingData.clear();
+    for (final key in const [
+      'ride_type',
+      'pool_type',
+      'vehicle_type',
+      'women_only',
+      'pickup_location',
+      'dropoff_location',
+      'pickup_lat',
+      'pickup_lng',
+      'dropoff_lat',
+      'dropoff_lng',
+      'schedule_time',
+    ]) {
+      if (preset[key] != null) {
+        bookingData[key] = preset[key];
+      }
+    }
+    bookingData['schedule_date'] ??=
+        DateTime.now().toIso8601String().split('T').first;
+    _locationsVerified = preset['pickup_lat'] != null &&
+        preset['pickup_lng'] != null &&
+        preset['dropoff_lat'] != null &&
+        preset['dropoff_lng'] != null;
+    generatedJson.value = JsonMap.from(bookingData);
+    awaitingConfirmation.value = true;
+    _pendingField = null;
+    _awaitingFieldSelection = false;
+    final summary = _confirmation();
+    await _emitAssistantMessage(summary);
+  }
+
+  Future<void> deleteSavedTrip(int index) async {
+    if (index < 0 || index >= savedTrips.length) return;
+    savedTrips.removeAt(index);
+    await _persistSavedTrips();
   }
 
   @override
   void onClose() {
+    _scheduledTimer?.cancel();
     _speech.stop();
     unawaited(stopSpeaking());
     super.onClose();
@@ -189,9 +444,56 @@ class AiRideAgentController extends GetxController {
   }
 
   String _sanitizeForSpeech(String raw) => raw
+      .replaceAll('→', ' থেকে ')
+      .replaceAll('৳', ' টাকা ')
       .replaceAll(RegExp(r'[*_`#]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+
+  List<String> _splitSpeechChunks(String text) {
+    final rawParts = text.split(RegExp(r'(?<=[।.?!])\s+|\n+'));
+    final chunks = <String>[];
+    for (final part in rawParts) {
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty) {
+        chunks.add(trimmed);
+      }
+    }
+    return chunks.isEmpty ? [text] : chunks;
+  }
+
+  String _bnRideName(String? ride) {
+    switch (ride) {
+      case 'carpooling':
+        return 'কারপুলিং';
+      case 'intercity':
+        return 'ইন্টারসিটি';
+      default:
+        return 'রাইড শেয়ার';
+    }
+  }
+
+  String _bnVehicleName(String? vehicle) {
+    switch (vehicle) {
+      case 'bike':
+        return 'বাইক';
+      case 'cng':
+        return 'সিএনজি';
+      case 'car':
+        return 'কার';
+      default:
+        return vehicle ?? '';
+    }
+  }
+
+  String _toBanglaDigits(String input) {
+    const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    var out = input;
+    for (var i = 0; i < 10; i++) {
+      out = out.replaceAll(i.toString(), bn[i]);
+    }
+    return out;
+  }
 
   Future<bool> _isLanguageAvailable(String langTag) async {
     try {
@@ -244,12 +546,16 @@ class AiRideAgentController extends GetxController {
       if (chosenLang != null) await _tts.setLanguage(chosenLang);
 
       isSpeaking.value = true;
-      final result = await _tts.speak(clean);
-      if (reqId != _speakRequestId) return;
+      final chunks = _splitSpeechChunks(clean);
+      for (final chunk in chunks) {
+        if (reqId != _speakRequestId) return;
+        final result = await _tts.speak(chunk);
+        if (reqId != _speakRequestId) return;
 
-      if (result != 1 && chosenLang != 'en-US') {
-        await _tts.setLanguage('en-US');
-        await _tts.speak(clean);
+        if (result != 1 && chosenLang != 'en-US') {
+          await _tts.setLanguage('en-US');
+          await _tts.speak(chunk);
+        }
       }
     } catch (e) {
       debugPrint('TTS error: $e');
@@ -405,6 +711,16 @@ class AiRideAgentController extends GetxController {
     }
   }
 
+  Future<void> cancelListeningWithoutSend() async {
+    _speechSessionActive = false;
+    isListening.value = false;
+    _stopPulse();
+    liveTranscript.value = '';
+    try {
+      await _speech.stop();
+    } catch (_) {}
+  }
+
   void _finishListeningSession() {
     if (!_speechSessionActive) return;
 
@@ -558,6 +874,83 @@ class AiRideAgentController extends GetxController {
     liveTranscript.value = '';
 
     try {
+      // ═══════════════════════════════════════════════════════════════
+      // CANCEL RIDE / SCHEDULED POST COMMAND (works anytime)
+      // ═══════════════════════════════════════════════════════════════
+      if (_isCancelRideCommand(input, isAwaitingConfirm: awaitingConfirmation.value)) {
+        awaitingConfirmation.value = false;
+        _awaitingFieldSelection = false;
+        _pendingField = null;
+        _fieldSelectionRetries = 0;
+
+        if (pendingScheduledBooking.value != null) {
+          await cancelScheduledBooking();
+          return;
+        }
+
+        final canceledActive = await _tryCancelActiveRideViaHome();
+        if (canceledActive != null) {
+          final msg = canceledActive
+              ? (selectedLocale.value == 'bn_BD'
+                  ? 'আপনার সক্রিয় রাইডটি বাতিল করা হয়েছে।'
+                  : 'Your active ride request has been canceled.')
+              : (selectedLocale.value == 'bn_BD'
+                  ? 'দুঃখিত, রাইডটি বাতিল করা যায়নি। আবার চেষ্টা করুন।'
+                  : 'Could not cancel the ride request. Please try again.');
+          await _emitAssistantMessage(msg);
+          return;
+        }
+
+        if (bookingData.isNotEmpty) {
+          bookingData.clear();
+          generatedJson.value = null;
+          awaitingConfirmation.value = false;
+          _pendingField = null;
+          _awaitingFieldSelection = false;
+          final msg = selectedLocale.value == 'bn_BD'
+              ? 'ঠিক আছে, বর্তমান রাইড তথ্য মুছে ফেলা হয়েছে।'
+              : 'Okay, I cleared your current ride request draft.';
+          await _emitAssistantMessage(msg);
+          return;
+        }
+
+        final msg = selectedLocale.value == 'bn_BD'
+            ? 'বাতিল করার মতো কোনো সক্রিয় রাইড নেই।'
+            : 'There is no active ride request to cancel right now.';
+        await _emitAssistantMessage(msg);
+        return;
+      }
+
+      // ═══════════════════════════════════════════════════════════════
+      // SAVED TRIP RECALL / SAVE COMMANDS (future call support)
+      // ═══════════════════════════════════════════════════════════════
+      if (!awaitingConfirmation.value && _isSaveTripCommand(input)) {
+        if (bookingData.isNotEmpty) {
+          await saveTripPreset(JsonMap.from(bookingData), announce: true);
+        } else {
+          final msg = selectedLocale.value == 'bn_BD'
+              ? 'সেভ করার মতো কোনো রাইড তথ্য এখনো নেই। আগে পিকআপ ও গন্তব্য বলুন।'
+              : 'No trip details to save yet. Tell me your pickup and dropoff first.';
+          await _emitAssistantMessage(msg);
+        }
+        return;
+      }
+
+      if (!awaitingConfirmation.value &&
+          bookingData.isEmpty &&
+          _isRecallTripCommand(input)) {
+        final match = _findMatchingSavedTrip(input);
+        if (match != null) {
+          await recallSavedTrip(match);
+        } else {
+          final msg = selectedLocale.value == 'bn_BD'
+              ? 'কোনো সেভ করা ট্রিপ পাওয়া যায়নি। নতুন ট্রিপের পিকআপ ও গন্তব্য বলুন।'
+              : 'No saved trips found yet. Tell me where you want to go.';
+          await _emitAssistantMessage(msg);
+        }
+        return;
+      }
+
       // ═══════════════════════════════════════════════════════════════
       // CONFIRMATION STAGE (no Gemini call)
       // ═══════════════════════════════════════════════════════════════
@@ -1184,6 +1577,7 @@ class AiRideAgentController extends GetxController {
         apiKey: geminiApiKey!.trim(),
         model: geminiModel,
         currentState: state,
+        learnedContext: _buildLearnedContext(),
         lastQuestion: _lastAssistantQuestion(),
         pendingField: pending,
       );
@@ -1532,10 +1926,44 @@ class AiRideAgentController extends GetxController {
       return true;
     }
 
-    final rawName = _normalizeAllNumbers(
+    var rawName = _normalizeAllNumbers(
       bookingData[nameKey]?.toString().trim() ?? '',
     );
     if (rawName.isEmpty) return false;
+
+    // LEARNED ALIASES & SAVED ADDRESSES: resolve "home"/"বাসা"/"office"/"অফিস"
+    // or previously verified spoken place names instantly.
+    final lowerName = rawName.toLowerCase();
+    for (final saved in _userSavedAddresses) {
+      final label = saved['label']?.toString().trim().toLowerCase() ?? '';
+      final addr = saved['address']?.toString().trim() ?? '';
+      if (addr.isEmpty) continue;
+      final isHomeMatch =
+          label == 'home' && (lowerName == 'home' || rawName == 'বাসা' || rawName == 'বাড়ি');
+      final isOfficeMatch =
+          label == 'office' && (lowerName == 'office' || rawName == 'অফিস');
+      if (lowerName == label || isHomeMatch || isOfficeMatch) {
+        rawName = addr;
+        bookingData[nameKey] = addr;
+        break;
+      }
+    }
+
+    final aliases = _learnedProfile['place_aliases'];
+    if (aliases is Map && aliases[rawName.toLowerCase()] is Map) {
+      final alias = Map<String, dynamic>.from(aliases[rawName.toLowerCase()] as Map);
+      final lat = (alias['lat'] as num?)?.toDouble();
+      final lng = (alias['lng'] as num?)?.toDouble();
+      final display = alias['display_name']?.toString();
+      if (lat != null && lng != null) {
+        bookingData[verifiedAddrKey] = rawName;
+        bookingData['${nameKey}_osm_display'] = display ?? rawName;
+        bookingData[latKey] = lat;
+        bookingData[lngKey] = lng;
+        bookingData['${nameKey}_query'] = rawName;
+        return true;
+      }
+    }
 
     // CACHE HIT: skip network call if we've seen this exact place.
     final cacheKey = '$nameKey::$rawName';
@@ -1592,6 +2020,9 @@ class AiRideAgentController extends GetxController {
     bookingData[lngKey] = lng;
 
     _locationCache[cacheKey] = bestMatch;
+    unawaited(
+      _recordLearnedPlaceAlias(rawName, displayName ?? rawName, lat, lng),
+    );
     return true;
   }
 
@@ -1836,14 +2267,285 @@ class AiRideAgentController extends GetxController {
         .map((m) => m.text)
         .join(' | ');
     generatedJson.value = result;
+    await saveTripPreset(result);
+    unawaited(_recordLearnedPreferences(result));
+
+    final targetTime = _resolveTargetPostTime(result);
+    if (targetTime != null) {
+      result['target_post_iso'] = targetTime.toIso8601String();
+      _startScheduledCountdownTo(result, targetTime);
+      unawaited(
+        StorageService.savePendingScheduledBooking(_currentUserId, result),
+      );
+      final remainingMins =
+          (targetTime.difference(DateTime.now()).inSeconds / 60).ceil();
+      statusText.value = 'Scheduled';
+      final pickup = (result['pickup_location'] ?? '').toString();
+      final dropoff = (result['dropoff_location'] ?? '').toString();
+      final reply = selectedLocale.value == 'bn_BD'
+          ? 'নিশ্চিত! নির্ধারিত সময়ে (${_toBanglaDigits(remainingMins.toString())} মিনিট পর) আপনার ট্রিপ ($pickup থেকে $dropoff) স্বয়ংক্রিয়ভাবে পোস্ট হবে। চাইলে এখনই পোস্ট বা বাতিল করতে পারেন।'
+          : 'Confirmed! Your trip ($pickup → $dropoff) is saved and will post automatically at the scheduled time. You can Post Instantly or Cancel anytime.';
+      conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
+      _clearActiveDraftAfterFinalize();
+      await speak(reply);
+      openAgentSheet();
+      return;
+    }
+
     statusText.value = 'Booking details confirmed';
+    final fare = _estimateBookingFare();
+    final rideLabel = selectedLocale.value == 'bn_BD'
+        ? _bnRideName(result['ride_type']?.toString())
+        : (result['ride_type'] ?? 'ride_share')
+            .toString()
+            .replaceAll('_', ' ');
+    final pickup = (result['pickup_location'] ?? '').toString();
+    final dropoff = (result['dropoff_location'] ?? '').toString();
+    final fareText = fare != null
+        ? (selectedLocale.value == 'bn_BD'
+            ? ' (${_toBanglaDigits(fare.finalFare.toString())} টাকা)'
+            : ' (৳${fare.finalFare})')
+        : '';
     final reply = selectedLocale.value == 'bn_BD'
-        ? 'ধন্যবাদ! আপনার ম্যাপ-যাচাইকৃত তথ্য বুকিং ফর্মে পাঠানো হয়েছে।'
-        : 'Thank you! Your map-verified details have been sent to the booking form.';
+        ? 'ধন্যবাদ! আপনার $rideLabel ট্রিপ ($pickup থেকে $dropoff$fareText) পাঠানো হয়েছে এবং ভবিষ্যতের জন্য সেভ করা হয়েছে।'
+        : 'Booked your $rideLabel trip ($pickup → $dropoff$fareText) and saved it for future calls.';
     conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
     onBookingJsonReady?.call(result);
+    _clearActiveDraftAfterFinalize();
     await speak(reply);
     openAgentSheet();
+  }
+
+  void _clearActiveDraftAfterFinalize() {
+    bookingData.clear();
+    _locationsVerified = false;
+    _pendingField = null;
+    _awaitingFieldSelection = false;
+    _fieldSelectionRetries = 0;
+  }
+
+  Future<void> clearAllSavedTrips() async {
+    savedTrips.clear();
+    await _persistSavedTrips();
+  }
+
+  DateTime? _resolveTargetPostTime(JsonMap data) {
+    final now = DateTime.now();
+
+    final directMin = (data['start_after_minutes'] as num?)?.toInt() ?? 0;
+    if (directMin > 0) {
+      return now.add(Duration(minutes: directMin));
+    }
+
+    final rawTime = data['schedule_time']?.toString().toLowerCase() ?? '';
+    final minMatch = RegExp(r'(\d+)\s*(?:min|mins|minute|minutes|মিনিট)')
+        .firstMatch(rawTime);
+    if (minMatch != null) {
+      final m = int.tryParse(minMatch.group(1) ?? '') ?? 0;
+      if (m > 0) return now.add(Duration(minutes: m));
+    }
+    final hrMatch = RegExp(r'(\d+)\s*(?:hr|hrs|hour|hours|ঘণ্টা|ঘন্টা)')
+        .firstMatch(rawTime);
+    if (hrMatch != null) {
+      final h = int.tryParse(hrMatch.group(1) ?? '') ?? 0;
+      if (h > 0) return now.add(Duration(hours: h));
+    }
+
+    final isoRaw = data['scheduled_time_iso']?.toString() ?? '';
+    if (isoRaw.isNotEmpty) {
+      final parsedIso = DateTime.tryParse(isoRaw);
+      if (parsedIso != null &&
+          parsedIso.difference(now).inSeconds >= 60) {
+        return parsedIso;
+      }
+    }
+
+    final dateRaw = data['schedule_date']?.toString() ?? '';
+    if (dateRaw.isNotEmpty) {
+      final parsedDate = DateTime.tryParse(dateRaw);
+      if (parsedDate != null) {
+        final parsedTime = _parseClockTime(rawTime);
+        final target = DateTime(
+          parsedDate.year,
+          parsedDate.month,
+          parsedDate.day,
+          parsedTime?.hour ?? 9,
+          parsedTime?.minute ?? 0,
+        );
+        if (target.difference(now).inSeconds >= 60) {
+          return target;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  ({int hour, int minute})? _parseClockTime(String raw) {
+    if (raw.isEmpty || raw.contains('now') || raw.contains('এখন')) {
+      return null;
+    }
+    final normalized = _normalizeAllNumbers(raw.toLowerCase());
+    final match = RegExp(r'(\d{1,2})(?::(\d{2}))?').firstMatch(normalized);
+    if (match == null) return null;
+
+    var hour = int.tryParse(match.group(1) ?? '') ?? 0;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final isPm = normalized.contains('pm') ||
+        normalized.contains('বিকাল') ||
+        normalized.contains('বিকেল') ||
+        normalized.contains('সন্ধ্যা') ||
+        normalized.contains('দুপুর') ||
+        normalized.contains('রাত');
+
+    if (isPm && hour < 12) hour += 12;
+    if (!isPm && hour == 12) hour = 0;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return (hour: hour, minute: minute);
+  }
+
+  void _startScheduledCountdownTo(JsonMap booking, DateTime targetTime) {
+    _scheduledTimer?.cancel();
+    pendingScheduledBooking.value = JsonMap.from(booking);
+
+    void updateRemaining() {
+      final secs = targetTime.difference(DateTime.now()).inSeconds;
+      if (secs <= 0) {
+        _scheduledTimer?.cancel();
+        _scheduledTimer = null;
+        unawaited(postScheduledNow());
+      } else {
+        scheduledRemainingSeconds.value = secs;
+      }
+    }
+
+    updateRemaining();
+    _scheduledTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => updateRemaining(),
+    );
+  }
+
+  Future<void> postScheduledNow() async {
+    final pending = pendingScheduledBooking.value;
+    if (pending == null) return;
+
+    _scheduledTimer?.cancel();
+    _scheduledTimer = null;
+    pendingScheduledBooking.value = null;
+    scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
+
+    final result = JsonMap.from(pending);
+    result.remove('target_post_iso');
+    result['auto_submit'] = true;
+    statusText.value = 'Posting ride now...';
+
+    final msg = selectedLocale.value == 'bn_BD'
+        ? 'আপনার নির্ধারিত রাইডটি এখন পোস্ট করা হচ্ছে!'
+        : 'Posting your scheduled ride now!';
+    conversation.add(AiChatMessage(role: AiRole.assistant, text: msg));
+    onBookingJsonReady?.call(result);
+    await speak(msg);
+  }
+
+  Future<void> cancelScheduledBooking() async {
+    if (pendingScheduledBooking.value == null) return;
+
+    _scheduledTimer?.cancel();
+    _scheduledTimer = null;
+    pendingScheduledBooking.value = null;
+    scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
+    statusText.value = 'Scheduled ride canceled';
+
+    final msg = selectedLocale.value == 'bn_BD'
+        ? 'নির্ধারিত রাইড পোস্টটি বাতিল করা হয়েছে।'
+        : 'Scheduled ride post canceled.';
+    await _emitAssistantMessage(msg);
+  }
+
+  FareBreakdown? _estimateBookingFare() {
+    final pLat = (bookingData['pickup_lat'] as num?)?.toDouble();
+    final pLng = (bookingData['pickup_lng'] as num?)?.toDouble();
+    final dLat = (bookingData['dropoff_lat'] as num?)?.toDouble();
+    final dLng = (bookingData['dropoff_lng'] as num?)?.toDouble();
+    if (pLat == null || pLng == null || dLat == null || dLng == null) {
+      return null;
+    }
+
+    final rideType = bookingData['ride_type']?.toString() ?? 'ride_share';
+    final vehicleType = bookingData['vehicle_type']?.toString() ?? 'car';
+    return FareCalculator.calculateFromPoints(
+      pickup: LatLng(pLat, pLng),
+      dropoff: LatLng(dLat, dLng),
+      rideType: rideType,
+      vehicleType: vehicleType,
+    );
+  }
+
+  bool _isCancelRideCommand(String text, {required bool isAwaitingConfirm}) {
+    final lower = text.toLowerCase().trim();
+    if (lower.contains("don't cancel") ||
+        lower.contains('do not cancel') ||
+        text.contains('বাতিল না') ||
+        text.contains('ক্যানসেল না')) {
+      return false;
+    }
+
+    return lower.contains('cancel') ||
+        lower.contains('stop ride') ||
+        text.contains('বাতিল') ||
+        text.contains('ক্যানসেল') ||
+        text.contains('ক্যান্সেল');
+  }
+
+  Future<bool?> _tryCancelActiveRideViaHome() async {
+    if (!Get.isRegistered<HomeController>()) return null;
+    final home = Get.find<HomeController>();
+    await home.refreshActiveRequest(silent: true);
+    if (home.activeRequest.value == null) return null;
+    return home.cancelActiveRequest();
+  }
+
+  bool _isSaveTripCommand(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('save this') ||
+        lower.contains('save trip') ||
+        lower.contains('save ride') ||
+        lower.contains('for future') ||
+        text.contains('সেভ') ||
+        text.contains('ভবিষ্যতের');
+  }
+
+  bool _isRecallTripCommand(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('repeat') ||
+        lower.contains('last ride') ||
+        lower.contains('last trip') ||
+        lower.contains('saved trip') ||
+        lower.contains('saved ride') ||
+        text.contains('আগের') ||
+        text.contains('সেভ করা');
+  }
+
+  JsonMap? _findMatchingSavedTrip(String text) {
+    if (savedTrips.isEmpty) return null;
+    final lower = text.toLowerCase();
+    String? wantedType;
+    if (lower.contains('carpool') || text.contains('কারপুল')) {
+      wantedType = 'carpooling';
+    } else if (lower.contains('intercity') || text.contains('ইন্টারসিটি')) {
+      wantedType = 'intercity';
+    } else if (lower.contains('ride share') || text.contains('রাইড')) {
+      wantedType = 'ride_share';
+    }
+    if (wantedType != null) {
+      for (final item in savedTrips) {
+        if (item['ride_type'] == wantedType) return item;
+      }
+    }
+    return savedTrips.first;
   }
 
   void _merge(JsonMap values) {
@@ -2097,9 +2799,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/services/storage_service.dart';
+import '../controller/home_controller.dart';
 import '../controller/location_controller.dart';
+import '../services/fare_calculator.dart';
 import 'ai_ride_agent_service.dart';
 
 typedef JsonMap = Map<String, dynamic>;
@@ -2147,6 +2854,13 @@ class AiRideAgentController extends GetxController {
   final RxList<AiChatMessage> conversation = <AiChatMessage>[].obs;
   final RxMap<String, dynamic> bookingData = <String, dynamic>{}.obs;
   final Rxn<JsonMap> generatedJson = Rxn<JsonMap>();
+  final RxList<JsonMap> savedTrips = <JsonMap>[].obs;
+  final Rxn<JsonMap> pendingScheduledBooking = Rxn<JsonMap>();
+  final RxInt scheduledRemainingSeconds = 0.obs;
+  Timer? _scheduledTimer;
+
+  JsonMap _learnedProfile = {};
+  List<JsonMap> _userSavedAddresses = const [];
 
   final RxBool awaitingConfirmation = false.obs;
   final RxBool bookingConfirmed = false.obs;
@@ -2211,6 +2925,10 @@ class AiRideAgentController extends GetxController {
     // Airport
     'এয়ার পোর্ট': 'এয়ারপোর্ট',
     'এ্যারোপোর্ট': 'এয়ারপোর্ট',
+    // Ride type STT mishearings
+    'রাইট স্যার': 'রাইড শেয়ার',
+    'রাইট শেয়ার': 'রাইড শেয়ার',
+    'রাইদ শেয়ার': 'রাইড শেয়ার',
   };
 
   // -------------------- LIFECYCLE --------------------
@@ -2221,10 +2939,249 @@ class AiRideAgentController extends GetxController {
     _initDefaultButtonPosition();
     unawaited(_configureTts());
     unawaited(initSpeech());
+    unawaited(_loadSavedTrips());
+    unawaited(_loadLearnedProfile());
+    unawaited(_restorePendingScheduledBooking());
+  }
+
+  Future<void> _restorePendingScheduledBooking() async {
+    final saved = await StorageService.getPendingScheduledBooking(_currentUserId);
+    if (saved == null) return;
+
+    final targetIso = saved['target_post_iso']?.toString() ?? '';
+    final target = DateTime.tryParse(targetIso);
+    if (target == null) {
+      await StorageService.clearPendingScheduledBooking(_currentUserId);
+      return;
+    }
+
+    final remaining = target.difference(DateTime.now()).inSeconds;
+    if (remaining <= 0) {
+      pendingScheduledBooking.value = saved;
+      await postScheduledNow();
+    } else {
+      _startScheduledCountdownTo(saved, target);
+    }
+  }
+
+  Future<void> _loadLearnedProfile() async {
+    final profile = await StorageService.getAiLearnedProfile(_currentUserId);
+    if (profile != null) {
+      _learnedProfile = Map<String, dynamic>.from(profile);
+    }
+    final addresses = await StorageService.getSavedAddresses(_currentUserId);
+    if (addresses != null) {
+      _userSavedAddresses = addresses;
+    }
+  }
+
+  Future<void> _recordLearnedPreferences(JsonMap finalized) async {
+    final rideCounts = Map<String, int>.from(
+      (_learnedProfile['ride_type_counts'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+          ) ??
+          {},
+    );
+    final vehicleCounts = Map<String, int>.from(
+      (_learnedProfile['vehicle_counts'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+          ) ??
+          {},
+    );
+
+    final ride = finalized['ride_type']?.toString();
+    if (ride != null && ride.isNotEmpty) {
+      rideCounts[ride] = (rideCounts[ride] ?? 0) + 1;
+    }
+    final vehicle = finalized['vehicle_type']?.toString();
+    if (vehicle != null && vehicle.isNotEmpty && ride != 'intercity') {
+      vehicleCounts[vehicle] = (vehicleCounts[vehicle] ?? 0) + 1;
+    }
+
+    _learnedProfile['ride_type_counts'] = rideCounts;
+    _learnedProfile['vehicle_counts'] = vehicleCounts;
+
+    final topRide = _topKeyWithMinCount(rideCounts, minCount: 2);
+    if (topRide != null) _learnedProfile['preferred_ride_type'] = topRide;
+
+    final topVehicle = _topKeyWithMinCount(vehicleCounts, minCount: 2);
+    if (topVehicle != null) _learnedProfile['preferred_vehicle'] = topVehicle;
+
+    await StorageService.saveAiLearnedProfile(_currentUserId, _learnedProfile);
+  }
+
+  String? _topKeyWithMinCount(Map<String, int> counts, {required int minCount}) {
+    String? bestKey;
+    int bestCount = minCount - 1;
+    counts.forEach((key, count) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestKey = key;
+      }
+    });
+    return bestKey;
+  }
+
+  Future<void> _recordLearnedPlaceAlias(
+    String spokenName,
+    String displayName,
+    double lat,
+    double lng,
+  ) async {
+    final key = spokenName.trim().toLowerCase();
+    if (key.isEmpty) return;
+
+    final aliases = Map<String, dynamic>.from(
+      (_learnedProfile['place_aliases'] as Map?) ?? {},
+    );
+    aliases[key] = {
+      'display_name': displayName,
+      'lat': lat,
+      'lng': lng,
+    };
+    if (aliases.length > 30) {
+      aliases.remove(aliases.keys.first);
+    }
+    _learnedProfile['place_aliases'] = aliases;
+    await StorageService.saveAiLearnedProfile(_currentUserId, _learnedProfile);
+  }
+
+  JsonMap _buildLearnedContext() {
+    final out = <String, dynamic>{};
+    if (_learnedProfile['preferred_ride_type'] != null) {
+      out['preferred_ride_type'] = _learnedProfile['preferred_ride_type'];
+    }
+    if (_learnedProfile['preferred_vehicle'] != null) {
+      out['preferred_vehicle'] = _learnedProfile['preferred_vehicle'];
+    }
+    final savedMap = <String, String>{};
+    for (final item in _userSavedAddresses) {
+      final label = item['label']?.toString().trim() ?? '';
+      final addr = item['address']?.toString().trim() ?? '';
+      if (label.isNotEmpty && addr.isNotEmpty) {
+        savedMap[label] = addr;
+      }
+    }
+    if (savedMap.isNotEmpty) {
+      out['saved_addresses'] = savedMap;
+    }
+    return out;
+  }
+
+  String get _currentUserId {
+    try {
+      return Supabase.instance.client.auth.currentUser?.id ?? 'guest';
+    } catch (_) {
+      return 'guest';
+    }
+  }
+
+  Future<void> _loadSavedTrips() async {
+    final stored = await StorageService.getAiTripPresets(_currentUserId);
+    if (stored != null) {
+      savedTrips.value = stored;
+    }
+  }
+
+  Future<void> _persistSavedTrips() async {
+    await StorageService.saveAiTripPresets(_currentUserId, savedTrips.toList());
+  }
+
+  Future<void> saveTripPreset(JsonMap source, {bool announce = false}) async {
+    final rideType = source['ride_type']?.toString();
+    final pickup = (source['pickup_location'] ??
+            source['pickup_verified_address'] ??
+            '')
+        .toString()
+        .trim();
+    final dropoff = (source['dropoff_location'] ??
+            source['dropoff_verified_address'] ??
+            '')
+        .toString()
+        .trim();
+    if (rideType == null || pickup.isEmpty || dropoff.isEmpty) return;
+
+    final preset = <String, dynamic>{
+      'ride_type': rideType,
+      if (source['pool_type'] != null) 'pool_type': source['pool_type'],
+      if (source['vehicle_type'] != null)
+        'vehicle_type': source['vehicle_type'],
+      if (source['women_only'] == true) 'women_only': true,
+      'pickup_location': pickup,
+      'dropoff_location': dropoff,
+      if (source['pickup_lat'] != null) 'pickup_lat': source['pickup_lat'],
+      if (source['pickup_lng'] != null) 'pickup_lng': source['pickup_lng'],
+      if (source['dropoff_lat'] != null) 'dropoff_lat': source['dropoff_lat'],
+      if (source['dropoff_lng'] != null) 'dropoff_lng': source['dropoff_lng'],
+      if (source['schedule_time'] != null)
+        'schedule_time': source['schedule_time'],
+      'saved_at': DateTime.now().toIso8601String(),
+    };
+
+    savedTrips.removeWhere(
+      (e) =>
+          e['ride_type'] == rideType &&
+          (e['pickup_location']?.toString().toLowerCase() ?? '') ==
+              pickup.toLowerCase() &&
+          (e['dropoff_location']?.toString().toLowerCase() ?? '') ==
+              dropoff.toLowerCase(),
+    );
+    savedTrips.insert(0, preset);
+    if (savedTrips.length > 10) {
+      savedTrips.removeRange(10, savedTrips.length);
+    }
+    await _persistSavedTrips();
+
+    if (announce) {
+      final msg = selectedLocale.value == 'bn_BD'
+          ? 'ভবিষ্যতের জন্য ট্রিপটি সেভ করা হয়েছে: $pickup → $dropoff।'
+          : 'Saved trip for future calls: $pickup → $dropoff.';
+      await _emitAssistantMessage(msg);
+    }
+  }
+
+  Future<void> recallSavedTrip(JsonMap preset) async {
+    bookingData.clear();
+    for (final key in const [
+      'ride_type',
+      'pool_type',
+      'vehicle_type',
+      'women_only',
+      'pickup_location',
+      'dropoff_location',
+      'pickup_lat',
+      'pickup_lng',
+      'dropoff_lat',
+      'dropoff_lng',
+      'schedule_time',
+    ]) {
+      if (preset[key] != null) {
+        bookingData[key] = preset[key];
+      }
+    }
+    bookingData['schedule_date'] ??=
+        DateTime.now().toIso8601String().split('T').first;
+    _locationsVerified = preset['pickup_lat'] != null &&
+        preset['pickup_lng'] != null &&
+        preset['dropoff_lat'] != null &&
+        preset['dropoff_lng'] != null;
+    generatedJson.value = JsonMap.from(bookingData);
+    awaitingConfirmation.value = true;
+    _pendingField = null;
+    _awaitingFieldSelection = false;
+    final summary = _confirmation();
+    await _emitAssistantMessage(summary);
+  }
+
+  Future<void> deleteSavedTrip(int index) async {
+    if (index < 0 || index >= savedTrips.length) return;
+    savedTrips.removeAt(index);
+    await _persistSavedTrips();
   }
 
   @override
   void onClose() {
+    _scheduledTimer?.cancel();
     _speech.stop();
     unawaited(stopSpeaking());
     super.onClose();
@@ -2280,9 +3237,56 @@ class AiRideAgentController extends GetxController {
   }
 
   String _sanitizeForSpeech(String raw) => raw
+      .replaceAll('→', ' থেকে ')
+      .replaceAll('৳', ' টাকা ')
       .replaceAll(RegExp(r'[*_`#]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+
+  List<String> _splitSpeechChunks(String text) {
+    final rawParts = text.split(RegExp(r'(?<=[।.?!])\s+|\n+'));
+    final chunks = <String>[];
+    for (final part in rawParts) {
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty) {
+        chunks.add(trimmed);
+      }
+    }
+    return chunks.isEmpty ? [text] : chunks;
+  }
+
+  String _bnRideName(String? ride) {
+    switch (ride) {
+      case 'carpooling':
+        return 'কারপুলিং';
+      case 'intercity':
+        return 'ইন্টারসিটি';
+      default:
+        return 'রাইড শেয়ার';
+    }
+  }
+
+  String _bnVehicleName(String? vehicle) {
+    switch (vehicle) {
+      case 'bike':
+        return 'বাইক';
+      case 'cng':
+        return 'সিএনজি';
+      case 'car':
+        return 'কার';
+      default:
+        return vehicle ?? '';
+    }
+  }
+
+  String _toBanglaDigits(String input) {
+    const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    var out = input;
+    for (var i = 0; i < 10; i++) {
+      out = out.replaceAll(i.toString(), bn[i]);
+    }
+    return out;
+  }
 
   Future<bool> _isLanguageAvailable(String langTag) async {
     try {
@@ -2335,12 +3339,16 @@ class AiRideAgentController extends GetxController {
       if (chosenLang != null) await _tts.setLanguage(chosenLang);
 
       isSpeaking.value = true;
-      final result = await _tts.speak(clean);
-      if (reqId != _speakRequestId) return;
+      final chunks = _splitSpeechChunks(clean);
+      for (final chunk in chunks) {
+        if (reqId != _speakRequestId) return;
+        final result = await _tts.speak(chunk);
+        if (reqId != _speakRequestId) return;
 
-      if (result != 1 && chosenLang != 'en-US') {
-        await _tts.setLanguage('en-US');
-        await _tts.speak(clean);
+        if (result != 1 && chosenLang != 'en-US') {
+          await _tts.setLanguage('en-US');
+          await _tts.speak(chunk);
+        }
       }
     } catch (e) {
       debugPrint('TTS error: $e');
@@ -2496,6 +3504,16 @@ class AiRideAgentController extends GetxController {
     }
   }
 
+  Future<void> cancelListeningWithoutSend() async {
+    _speechSessionActive = false;
+    isListening.value = false;
+    _stopPulse();
+    liveTranscript.value = '';
+    try {
+      await _speech.stop();
+    } catch (_) {}
+  }
+
   void _finishListeningSession() {
     if (!_speechSessionActive) return;
 
@@ -2649,6 +3667,83 @@ class AiRideAgentController extends GetxController {
     liveTranscript.value = '';
 
     try {
+      // ═══════════════════════════════════════════════════════════════
+      // CANCEL RIDE / SCHEDULED POST COMMAND (works anytime)
+      // ═══════════════════════════════════════════════════════════════
+      if (_isCancelRideCommand(input, isAwaitingConfirm: awaitingConfirmation.value)) {
+        awaitingConfirmation.value = false;
+        _awaitingFieldSelection = false;
+        _pendingField = null;
+        _fieldSelectionRetries = 0;
+
+        if (pendingScheduledBooking.value != null) {
+          await cancelScheduledBooking();
+          return;
+        }
+
+        final canceledActive = await _tryCancelActiveRideViaHome();
+        if (canceledActive != null) {
+          final msg = canceledActive
+              ? (selectedLocale.value == 'bn_BD'
+                  ? 'আপনার সক্রিয় রাইডটি বাতিল করা হয়েছে।'
+                  : 'Your active ride request has been canceled.')
+              : (selectedLocale.value == 'bn_BD'
+                  ? 'দুঃখিত, রাইডটি বাতিল করা যায়নি। আবার চেষ্টা করুন।'
+                  : 'Could not cancel the ride request. Please try again.');
+          await _emitAssistantMessage(msg);
+          return;
+        }
+
+        if (bookingData.isNotEmpty) {
+          bookingData.clear();
+          generatedJson.value = null;
+          awaitingConfirmation.value = false;
+          _pendingField = null;
+          _awaitingFieldSelection = false;
+          final msg = selectedLocale.value == 'bn_BD'
+              ? 'ঠিক আছে, বর্তমান রাইড তথ্য মুছে ফেলা হয়েছে।'
+              : 'Okay, I cleared your current ride request draft.';
+          await _emitAssistantMessage(msg);
+          return;
+        }
+
+        final msg = selectedLocale.value == 'bn_BD'
+            ? 'বাতিল করার মতো কোনো সক্রিয় রাইড নেই।'
+            : 'There is no active ride request to cancel right now.';
+        await _emitAssistantMessage(msg);
+        return;
+      }
+
+      // ═══════════════════════════════════════════════════════════════
+      // SAVED TRIP RECALL / SAVE COMMANDS (future call support)
+      // ═══════════════════════════════════════════════════════════════
+      if (!awaitingConfirmation.value && _isSaveTripCommand(input)) {
+        if (bookingData.isNotEmpty) {
+          await saveTripPreset(JsonMap.from(bookingData), announce: true);
+        } else {
+          final msg = selectedLocale.value == 'bn_BD'
+              ? 'সেভ করার মতো কোনো রাইড তথ্য এখনো নেই। আগে পিকআপ ও গন্তব্য বলুন।'
+              : 'No trip details to save yet. Tell me your pickup and dropoff first.';
+          await _emitAssistantMessage(msg);
+        }
+        return;
+      }
+
+      if (!awaitingConfirmation.value &&
+          bookingData.isEmpty &&
+          _isRecallTripCommand(input)) {
+        final match = _findMatchingSavedTrip(input);
+        if (match != null) {
+          await recallSavedTrip(match);
+        } else {
+          final msg = selectedLocale.value == 'bn_BD'
+              ? 'কোনো সেভ করা ট্রিপ পাওয়া যায়নি। নতুন ট্রিপের পিকআপ ও গন্তব্য বলুন।'
+              : 'No saved trips found yet. Tell me where you want to go.';
+          await _emitAssistantMessage(msg);
+        }
+        return;
+      }
+
       // ═══════════════════════════════════════════════════════════════
       // CONFIRMATION STAGE (no Gemini call)
       // ═══════════════════════════════════════════════════════════════
@@ -3275,6 +4370,7 @@ class AiRideAgentController extends GetxController {
         apiKey: geminiApiKey!.trim(),
         model: geminiModel,
         currentState: state,
+        learnedContext: _buildLearnedContext(),
         lastQuestion: _lastAssistantQuestion(),
         pendingField: pending,
       );
@@ -3641,10 +4737,44 @@ class AiRideAgentController extends GetxController {
       return true;
     }
 
-    final rawName = _normalizeAllNumbers(
+    var rawName = _normalizeAllNumbers(
       bookingData[nameKey]?.toString().trim() ?? '',
     );
     if (rawName.isEmpty) return false;
+
+    // LEARNED ALIASES & SAVED ADDRESSES: resolve "home"/"বাসা"/"office"/"অফিস"
+    // or previously verified spoken place names instantly.
+    final lowerName = rawName.toLowerCase();
+    for (final saved in _userSavedAddresses) {
+      final label = saved['label']?.toString().trim().toLowerCase() ?? '';
+      final addr = saved['address']?.toString().trim() ?? '';
+      if (addr.isEmpty) continue;
+      final isHomeMatch =
+          label == 'home' && (lowerName == 'home' || rawName == 'বাসা' || rawName == 'বাড়ি');
+      final isOfficeMatch =
+          label == 'office' && (lowerName == 'office' || rawName == 'অফিস');
+      if (lowerName == label || isHomeMatch || isOfficeMatch) {
+        rawName = addr;
+        bookingData[nameKey] = addr;
+        break;
+      }
+    }
+
+    final aliases = _learnedProfile['place_aliases'];
+    if (aliases is Map && aliases[rawName.toLowerCase()] is Map) {
+      final alias = Map<String, dynamic>.from(aliases[rawName.toLowerCase()] as Map);
+      final lat = (alias['lat'] as num?)?.toDouble();
+      final lng = (alias['lng'] as num?)?.toDouble();
+      final display = alias['display_name']?.toString();
+      if (lat != null && lng != null) {
+        bookingData[verifiedAddrKey] = rawName;
+        bookingData['${nameKey}_osm_display'] = display ?? rawName;
+        bookingData[latKey] = lat;
+        bookingData[lngKey] = lng;
+        bookingData['${nameKey}_query'] = rawName;
+        return true;
+      }
+    }
 
     // CACHE HIT: skip network call if we've seen this exact place.
     final cacheKey = '$nameKey::$rawName';
@@ -3701,6 +4831,9 @@ class AiRideAgentController extends GetxController {
     bookingData[lngKey] = lng;
 
     _locationCache[cacheKey] = bestMatch;
+    unawaited(
+      _recordLearnedPlaceAlias(rawName, displayName ?? rawName, lat, lng),
+    );
     return true;
   }
 
@@ -3940,14 +5073,285 @@ class AiRideAgentController extends GetxController {
         .map((m) => m.text)
         .join(' | ');
     generatedJson.value = result;
+    await saveTripPreset(result);
+    unawaited(_recordLearnedPreferences(result));
+
+    final targetTime = _resolveTargetPostTime(result);
+    if (targetTime != null) {
+      result['target_post_iso'] = targetTime.toIso8601String();
+      _startScheduledCountdownTo(result, targetTime);
+      unawaited(
+        StorageService.savePendingScheduledBooking(_currentUserId, result),
+      );
+      final remainingMins =
+          (targetTime.difference(DateTime.now()).inSeconds / 60).ceil();
+      statusText.value = 'Scheduled';
+      final pickup = (result['pickup_location'] ?? '').toString();
+      final dropoff = (result['dropoff_location'] ?? '').toString();
+      final reply = selectedLocale.value == 'bn_BD'
+          ? 'নিশ্চিত! নির্ধারিত সময়ে (${_toBanglaDigits(remainingMins.toString())} মিনিট পর) আপনার ট্রিপ ($pickup থেকে $dropoff) স্বয়ংক্রিয়ভাবে পোস্ট হবে। চাইলে এখনই পোস্ট বা বাতিল করতে পারেন।'
+          : 'Confirmed! Your trip ($pickup → $dropoff) is saved and will post automatically at the scheduled time. You can Post Instantly or Cancel anytime.';
+      conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
+      _clearActiveDraftAfterFinalize();
+      await speak(reply);
+      openAgentSheet();
+      return;
+    }
+
     statusText.value = 'Booking details confirmed';
+    final fare = _estimateBookingFare();
+    final rideLabel = selectedLocale.value == 'bn_BD'
+        ? _bnRideName(result['ride_type']?.toString())
+        : (result['ride_type'] ?? 'ride_share')
+            .toString()
+            .replaceAll('_', ' ');
+    final pickup = (result['pickup_location'] ?? '').toString();
+    final dropoff = (result['dropoff_location'] ?? '').toString();
+    final fareText = fare != null
+        ? (selectedLocale.value == 'bn_BD'
+            ? ' (${_toBanglaDigits(fare.finalFare.toString())} টাকা)'
+            : ' (৳${fare.finalFare})')
+        : '';
     final reply = selectedLocale.value == 'bn_BD'
-        ? 'ধন্যবাদ! আপনার ম্যাপ-যাচাইকৃত তথ্য বুকিং ফর্মে পাঠানো হয়েছে।'
-        : 'Thank you! Your map-verified details have been sent to the booking form.';
+        ? 'ধন্যবাদ! আপনার $rideLabel ট্রিপ ($pickup থেকে $dropoff$fareText) পাঠানো হয়েছে এবং ভবিষ্যতের জন্য সেভ করা হয়েছে।'
+        : 'Booked your $rideLabel trip ($pickup → $dropoff$fareText) and saved it for future calls.';
     conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
     onBookingJsonReady?.call(result);
+    _clearActiveDraftAfterFinalize();
     await speak(reply);
     openAgentSheet();
+  }
+
+  void _clearActiveDraftAfterFinalize() {
+    bookingData.clear();
+    _locationsVerified = false;
+    _pendingField = null;
+    _awaitingFieldSelection = false;
+    _fieldSelectionRetries = 0;
+  }
+
+  Future<void> clearAllSavedTrips() async {
+    savedTrips.clear();
+    await _persistSavedTrips();
+  }
+
+  DateTime? _resolveTargetPostTime(JsonMap data) {
+    final now = DateTime.now();
+
+    final directMin = (data['start_after_minutes'] as num?)?.toInt() ?? 0;
+    if (directMin > 0) {
+      return now.add(Duration(minutes: directMin));
+    }
+
+    final rawTime = data['schedule_time']?.toString().toLowerCase() ?? '';
+    final minMatch = RegExp(r'(\d+)\s*(?:min|mins|minute|minutes|মিনিট)')
+        .firstMatch(rawTime);
+    if (minMatch != null) {
+      final m = int.tryParse(minMatch.group(1) ?? '') ?? 0;
+      if (m > 0) return now.add(Duration(minutes: m));
+    }
+    final hrMatch = RegExp(r'(\d+)\s*(?:hr|hrs|hour|hours|ঘণ্টা|ঘন্টা)')
+        .firstMatch(rawTime);
+    if (hrMatch != null) {
+      final h = int.tryParse(hrMatch.group(1) ?? '') ?? 0;
+      if (h > 0) return now.add(Duration(hours: h));
+    }
+
+    final isoRaw = data['scheduled_time_iso']?.toString() ?? '';
+    if (isoRaw.isNotEmpty) {
+      final parsedIso = DateTime.tryParse(isoRaw);
+      if (parsedIso != null &&
+          parsedIso.difference(now).inSeconds >= 60) {
+        return parsedIso;
+      }
+    }
+
+    final dateRaw = data['schedule_date']?.toString() ?? '';
+    if (dateRaw.isNotEmpty) {
+      final parsedDate = DateTime.tryParse(dateRaw);
+      if (parsedDate != null) {
+        final parsedTime = _parseClockTime(rawTime);
+        final target = DateTime(
+          parsedDate.year,
+          parsedDate.month,
+          parsedDate.day,
+          parsedTime?.hour ?? 9,
+          parsedTime?.minute ?? 0,
+        );
+        if (target.difference(now).inSeconds >= 60) {
+          return target;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  ({int hour, int minute})? _parseClockTime(String raw) {
+    if (raw.isEmpty || raw.contains('now') || raw.contains('এখন')) {
+      return null;
+    }
+    final normalized = _normalizeAllNumbers(raw.toLowerCase());
+    final match = RegExp(r'(\d{1,2})(?::(\d{2}))?').firstMatch(normalized);
+    if (match == null) return null;
+
+    var hour = int.tryParse(match.group(1) ?? '') ?? 0;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final isPm = normalized.contains('pm') ||
+        normalized.contains('বিকাল') ||
+        normalized.contains('বিকেল') ||
+        normalized.contains('সন্ধ্যা') ||
+        normalized.contains('দুপুর') ||
+        normalized.contains('রাত');
+
+    if (isPm && hour < 12) hour += 12;
+    if (!isPm && hour == 12) hour = 0;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return (hour: hour, minute: minute);
+  }
+
+  void _startScheduledCountdownTo(JsonMap booking, DateTime targetTime) {
+    _scheduledTimer?.cancel();
+    pendingScheduledBooking.value = JsonMap.from(booking);
+
+    void updateRemaining() {
+      final secs = targetTime.difference(DateTime.now()).inSeconds;
+      if (secs <= 0) {
+        _scheduledTimer?.cancel();
+        _scheduledTimer = null;
+        unawaited(postScheduledNow());
+      } else {
+        scheduledRemainingSeconds.value = secs;
+      }
+    }
+
+    updateRemaining();
+    _scheduledTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => updateRemaining(),
+    );
+  }
+
+  Future<void> postScheduledNow() async {
+    final pending = pendingScheduledBooking.value;
+    if (pending == null) return;
+
+    _scheduledTimer?.cancel();
+    _scheduledTimer = null;
+    pendingScheduledBooking.value = null;
+    scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
+
+    final result = JsonMap.from(pending);
+    result.remove('target_post_iso');
+    result['auto_submit'] = true;
+    statusText.value = 'Posting ride now...';
+
+    final msg = selectedLocale.value == 'bn_BD'
+        ? 'আপনার নির্ধারিত রাইডটি এখন পোস্ট করা হচ্ছে!'
+        : 'Posting your scheduled ride now!';
+    conversation.add(AiChatMessage(role: AiRole.assistant, text: msg));
+    onBookingJsonReady?.call(result);
+    await speak(msg);
+  }
+
+  Future<void> cancelScheduledBooking() async {
+    if (pendingScheduledBooking.value == null) return;
+
+    _scheduledTimer?.cancel();
+    _scheduledTimer = null;
+    pendingScheduledBooking.value = null;
+    scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
+    statusText.value = 'Scheduled ride canceled';
+
+    final msg = selectedLocale.value == 'bn_BD'
+        ? 'নির্ধারিত রাইড পোস্টটি বাতিল করা হয়েছে।'
+        : 'Scheduled ride post canceled.';
+    await _emitAssistantMessage(msg);
+  }
+
+  FareBreakdown? _estimateBookingFare() {
+    final pLat = (bookingData['pickup_lat'] as num?)?.toDouble();
+    final pLng = (bookingData['pickup_lng'] as num?)?.toDouble();
+    final dLat = (bookingData['dropoff_lat'] as num?)?.toDouble();
+    final dLng = (bookingData['dropoff_lng'] as num?)?.toDouble();
+    if (pLat == null || pLng == null || dLat == null || dLng == null) {
+      return null;
+    }
+
+    final rideType = bookingData['ride_type']?.toString() ?? 'ride_share';
+    final vehicleType = bookingData['vehicle_type']?.toString() ?? 'car';
+    return FareCalculator.calculateFromPoints(
+      pickup: LatLng(pLat, pLng),
+      dropoff: LatLng(dLat, dLng),
+      rideType: rideType,
+      vehicleType: vehicleType,
+    );
+  }
+
+  bool _isCancelRideCommand(String text, {required bool isAwaitingConfirm}) {
+    final lower = text.toLowerCase().trim();
+    if (lower.contains("don't cancel") ||
+        lower.contains('do not cancel') ||
+        text.contains('বাতিল না') ||
+        text.contains('ক্যানসেল না')) {
+      return false;
+    }
+
+    return lower.contains('cancel') ||
+        lower.contains('stop ride') ||
+        text.contains('বাতিল') ||
+        text.contains('ক্যানসেল') ||
+        text.contains('ক্যান্সেল');
+  }
+
+  Future<bool?> _tryCancelActiveRideViaHome() async {
+    if (!Get.isRegistered<HomeController>()) return null;
+    final home = Get.find<HomeController>();
+    await home.refreshActiveRequest(silent: true);
+    if (home.activeRequest.value == null) return null;
+    return home.cancelActiveRequest();
+  }
+
+  bool _isSaveTripCommand(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('save this') ||
+        lower.contains('save trip') ||
+        lower.contains('save ride') ||
+        lower.contains('for future') ||
+        text.contains('সেভ') ||
+        text.contains('ভবিষ্যতের');
+  }
+
+  bool _isRecallTripCommand(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('repeat') ||
+        lower.contains('last ride') ||
+        lower.contains('last trip') ||
+        lower.contains('saved trip') ||
+        lower.contains('saved ride') ||
+        text.contains('আগের') ||
+        text.contains('সেভ করা');
+  }
+
+  JsonMap? _findMatchingSavedTrip(String text) {
+    if (savedTrips.isEmpty) return null;
+    final lower = text.toLowerCase();
+    String? wantedType;
+    if (lower.contains('carpool') || text.contains('কারপুল')) {
+      wantedType = 'carpooling';
+    } else if (lower.contains('intercity') || text.contains('ইন্টারসিটি')) {
+      wantedType = 'intercity';
+    } else if (lower.contains('ride share') || text.contains('রাইড')) {
+      wantedType = 'ride_share';
+    }
+    if (wantedType != null) {
+      for (final item in savedTrips) {
+        if (item['ride_type'] == wantedType) return item;
+      }
+    }
+    return savedTrips.first;
   }
 
   void _merge(JsonMap values) {
@@ -4009,17 +5413,24 @@ class AiRideAgentController extends GetxController {
       bookingData['dropoff_location'] = null;
     }
 
+    if (values['start_after_minutes'] is num &&
+        (values['start_after_minutes'] as num) > 0) {
+      bookingData['start_after_minutes'] =
+          (values['start_after_minutes'] as num).toInt();
+    }
+    if (values['scheduled_time_iso'] != null &&
+        values['scheduled_time_iso'].toString().trim().isNotEmpty) {
+      bookingData['scheduled_time_iso'] =
+          values['scheduled_time_iso'].toString().trim();
+    }
+
     if (bookingData['ride_type'] == 'intercity') {
       bookingData['vehicle_type'] = 'car';
       bookingData['pool_type'] = null;
       bookingData.remove('excluded_days');
-      bookingData.remove('start_after_minutes');
-      bookingData.remove('scheduled_time_iso');
     } else if (bookingData['ride_type'] == 'ride_share') {
       bookingData['pool_type'] = null;
       bookingData.remove('excluded_days');
-      bookingData.remove('start_after_minutes');
-      bookingData.remove('scheduled_time_iso');
       // Women Mode is Intercity-only.
       bookingData.remove('women_only');
     } else if (bookingData['ride_type'] == 'carpooling') {
@@ -4111,12 +5522,8 @@ class AiRideAgentController extends GetxController {
         : const <String>[];
 
     if (selectedLocale.value == 'bn_BD') {
-      final rideName = ride == 'carpooling'
-          ? 'কারপুলিং'
-          : ride == 'intercity'
-          ? 'ইন্টারসিটি'
-          : 'রাইড শেয়ার';
-      final effVehicle = ride == 'intercity' ? 'car' : vehicle;
+      final rideName = _bnRideName(ride?.toString());
+      final vehicleBn = _bnVehicleName(vehicle?.toString());
       // Women Mode is Intercity-only.
       final womenPart = ride == 'intercity'
           ? 'ওমেন মোড: ${womenOnly ? 'হ্যাঁ' : 'না'}। '
@@ -4125,15 +5532,25 @@ class AiRideAgentController extends GetxController {
           ? 'কারপুল: ${pool == 'full_month' ? 'পুরো মাস' : 'এক দিন'}।'
           '${pool == 'full_month' ? ' বাদ দেওয়া বার: ${excludedList.isEmpty ? 'নেই' : excludedList.join(', ')}।' : ''}'
           : '';
+      final fare = _estimateBookingFare();
+      final farePartBn = fare != null
+          ? ' আনুমানিক ভাড়া: ${_toBanglaDigits(fare.finalFare.toString())} টাকা${fare.isCarpooling ? ' (২০% ছাড়ে)' : ''}।'
+          : '';
+      final timeBn =
+          timeStr.isNotEmpty ? _toBanglaDigits(_timeForSpeech(timeStr, true)) : '';
       return 'আপনার রাইড: $rideName। পিকআপ: $pickup। গন্তব্য: $dropoff। '
-          '${ride == 'intercity' ? '' : 'যানবাহন: $vehicle।'}'
+          '${ride == 'intercity' ? '' : 'যানবাহন: $vehicleBn। '}'
           '$womenPart'
           '$poolPart'
           '${dateIso.isNotEmpty ? ' তারিখ: ${_dateLabel(dateIso, true)}।' : ''}'
-          '${timeStr.isNotEmpty ? ' সময়: ${_timeForSpeech(timeStr, true)}।' : ''}'
+          '${timeBn.isNotEmpty ? ' সময়: $timeBn।' : ''}'
+          '$farePartBn'
           ' তথ্যগুলো কি সঠিক? নিশ্চিত করতে হ্যাঁ বলুন, অথবা ভুল তথ্যটি বলুন।';
     }
-    final effVehicleEn = ride == 'intercity' ? 'car' : vehicle;
+    final fareEn = _estimateBookingFare();
+    final farePartEn = fareEn != null
+        ? ', estimated fare: ৳${fareEn.finalFare}${fareEn.isCarpooling ? ' (Save 20% carpool)' : ''}'
+        : '';
     final womenEn = ride == 'intercity'
         ? ', women mode: ${womenOnly ? 'yes' : 'no'}'
         : '';
@@ -4145,7 +5562,8 @@ class AiRideAgentController extends GetxController {
         '$womenEn'
         '$poolEn'
         '${dateIso.isNotEmpty ? ', date: ${_dateLabel(dateIso, false)}' : ''}'
-        '${timeStr.isNotEmpty ? ', time: ${_timeForSpeech(timeStr, false)}' : ''}. '
+        '${timeStr.isNotEmpty ? ', time: ${_timeForSpeech(timeStr, false)}' : ''}'
+        '$farePartEn. '
         'Is this correct? Say yes to confirm, or tell me what to change.';
   }
 

@@ -89,25 +89,7 @@ class _AiRideFab extends StatelessWidget {
             );
           },
           onLongPress: c.openAgentSheet,
-          onTap: () async {
-            await c.toggleListening();
-            if (!c.isInitialized.value &&
-                c.lastSpeechError.value != null &&
-                context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Mic unavailable: ${c.lastSpeechError.value}'),
-                  action: SnackBarAction(
-                    label: 'Open',
-                    onPressed: () => c.openAgentSheet(
-                      initialMessage:
-                      'Speech unavailable. Type your command instead.',
-                    ),
-                  ),
-                ),
-              );
-            }
-          },
+          onTap: () => c.openAgentSheet(),
           child: AnimatedScale(
             scale: c.isPulsing.value ? 1.12 : 1.0,
             duration: const Duration(milliseconds: 550),
@@ -200,6 +182,8 @@ class _AgentSheet extends StatefulWidget {
 class _AgentSheetState extends State<_AgentSheet> {
   late final TextEditingController _textController;
   final ScrollController _historyScroll = ScrollController();
+  Worker? _transcriptWorker;
+  Worker? _convWorker;
 
   AiRideAgentController get c => widget.controller;
 
@@ -207,7 +191,22 @@ class _AgentSheetState extends State<_AgentSheet> {
   void initState() {
     super.initState();
     _textController = TextEditingController(text: c.liveTranscript.value);
-    ever(c.conversation, (_) {
+    _transcriptWorker = ever<String>(c.liveTranscript, (val) {
+      if (!mounted) return;
+      if (_textController.text != val) {
+        _textController.text = val;
+        _textController.selection = TextSelection.collapsed(
+          offset: _textController.text.length,
+        );
+      }
+    });
+    _convWorker = ever(c.conversation, (List<AiChatMessage> list) {
+      if (mounted && list.isNotEmpty && list.last.role == AiRole.user) {
+        _textController.clear();
+        if (c.liveTranscript.value.isNotEmpty) {
+          c.liveTranscript.value = '';
+        }
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_historyScroll.hasClients) {
           _historyScroll.animateTo(
@@ -222,6 +221,8 @@ class _AgentSheetState extends State<_AgentSheet> {
 
   @override
   void dispose() {
+    _transcriptWorker?.dispose();
+    _convWorker?.dispose();
     _textController.dispose();
     _historyScroll.dispose();
     super.dispose();
@@ -424,6 +425,14 @@ class _AgentSheetState extends State<_AgentSheet> {
         children: [
           if (widget.initialMessage != null)
             _errorBanner(widget.initialMessage!),
+          if (c.pendingScheduledBooking.value != null) ...[
+            _scheduledCountdownCard(theme),
+            const SizedBox(height: 12),
+          ],
+          if (c.savedTrips.isNotEmpty) ...[
+            _savedTripsBar(theme),
+            const SizedBox(height: 12),
+          ],
           if (c.conversation.isEmpty)
             _emptyState(theme)
           else
@@ -435,6 +444,181 @@ class _AgentSheetState extends State<_AgentSheet> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _scheduledCountdownCard(ThemeData theme) {
+    final pending = c.pendingScheduledBooking.value;
+    if (pending == null) return const SizedBox.shrink();
+
+    final isBn = c.selectedLocale.value == 'bn_BD';
+    final secs = c.scheduledRemainingSeconds.value;
+    final days = secs ~/ 86400;
+    final hours = (secs % 86400) ~/ 3600;
+    final mins = ((secs % 3600) ~/ 60).toString().padLeft(2, '0');
+    final remSecs = (secs % 60).toString().padLeft(2, '0');
+    final timeFormatted = days > 0
+        ? '${days}d ${hours.toString().padLeft(2, '0')}:$mins:$remSecs'
+        : hours > 0
+            ? '${hours.toString().padLeft(2, '0')}:$mins:$remSecs'
+            : '$mins:$remSecs';
+    final pickup = pending['pickup_location']?.toString() ?? '';
+    final dropoff = pending['dropoff_location']?.toString() ?? '';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.timer_outlined,
+                  color: Color(0xFFB45309), size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isBn
+                      ? 'অপেক্ষমাণ পোস্ট: $timeFormatted বাকি'
+                      : 'Posting in $timeFormatted',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (pickup.isNotEmpty && dropoff.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              '$pickup → $dropoff',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF78350F),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF22C55E),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: () => c.postScheduledNow(),
+                  icon: const Icon(Icons.bolt, size: 16),
+                  label: Text(isBn ? 'এখনই পোস্ট করুন' : 'Post Instantly'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red,
+                  side: const BorderSide(color: Colors.red),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: () => c.cancelScheduledBooking(),
+                child: Text(isBn ? 'বাতিল' : 'Cancel'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _savedTripsBar(ThemeData theme) {
+    final isBn = c.selectedLocale.value == 'bn_BD';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              isBn ? 'সেভ করা ট্রিপ (১-ট্যাপে বুক)' : 'SAVED TRIPS (FUTURE CALL)',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: theme.hintColor,
+                letterSpacing: 0.5,
+              ),
+            ),
+            GestureDetector(
+              onTap: c.clearAllSavedTrips,
+              child: Text(
+                isBn ? 'সব মুছুন' : 'Clear all',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.red,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 36,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: c.savedTrips.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final trip = c.savedTrips[index];
+              final rideType = trip['ride_type']?.toString() ?? 'ride_share';
+              final pickup = trip['pickup_location']?.toString() ?? '';
+              final dropoff = trip['dropoff_location']?.toString() ?? '';
+              final icon = rideType == 'carpooling'
+                  ? Icons.eco
+                  : rideType == 'intercity'
+                      ? Icons.landscape
+                      : Icons.bolt;
+              final tag = rideType == 'carpooling'
+                  ? 'Carpool'
+                  : rideType == 'intercity'
+                      ? 'Intercity'
+                      : 'Ride';
+
+              return InputChip(
+                avatar: Icon(icon, size: 15, color: const Color(0xFF16A34A)),
+                label: Text(
+                  '$tag: $pickup → $dropoff',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                backgroundColor: const Color(0xFFE8F8F0),
+                side: BorderSide(
+                  color: const Color(0xFF22C55E).withValues(alpha: 0.35),
+                ),
+                onPressed: () => c.recallSavedTrip(trip),
+                onDeleted: () => c.deleteSavedTrip(index),
+                deleteIconColor: Colors.grey.shade600,
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -664,6 +848,11 @@ class _AgentSheetState extends State<_AgentSheet> {
                     minLines: 1,
                     maxLines: 4,
                     textInputAction: TextInputAction.send,
+                    onChanged: (v) {
+                      if (c.liveTranscript.value != v) {
+                        c.liveTranscript.value = v;
+                      }
+                    },
                     decoration: InputDecoration(
                       hintText: isBn
                           ? 'কমান্ড লিখুন বা মাইকে বলুন…'
@@ -676,11 +865,23 @@ class _AgentSheetState extends State<_AgentSheet> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(22),
                       ),
+                      suffixIcon: IconButton(
+                        tooltip: isBn ? 'পাঠান' : 'Send',
+                        icon: const Icon(Icons.send_rounded, size: 20),
+                        onPressed: () async {
+                          final t = _textController.text.trim();
+                          if (t.isEmpty) return;
+                          _textController.clear();
+                          await c.cancelListeningWithoutSend();
+                          await c.buildBookingJsonFromText(t);
+                        },
+                      ),
                     ),
                     onSubmitted: (v) async {
                       final t = v.trim();
                       if (t.isEmpty) return;
                       _textController.clear();
+                      await c.cancelListeningWithoutSend();
                       await c.buildBookingJsonFromText(t);
                     },
                   ),
@@ -712,21 +913,6 @@ class _AgentSheetState extends State<_AgentSheet> {
                 ),
               ],
             ),
-            if (c.liveTranscript.value.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '"${c.liveTranscript.value}"',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontStyle: FontStyle.italic,
-                      color: theme.hintColor,
-                    ),
-                  ),
-                ),
-              ),
           ],
         ),
       ),

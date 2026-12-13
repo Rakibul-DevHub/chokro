@@ -158,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     if (_controller.isSubmitting.value) return;
-    await _controller.searchRide(pickup, dropoff);
+    await _controller.searchRide(pickup, dropoff, skipConfirmation: true);
   }
 
   Future<String?> _resolveCurrentLocationAddress() {

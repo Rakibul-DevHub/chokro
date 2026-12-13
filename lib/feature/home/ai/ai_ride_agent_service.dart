@@ -47,6 +47,7 @@ class AiRideAgentService {
     required String apiKey,
     required String model,
     Map<String, dynamic> currentState = const {},
+    Map<String, dynamic> learnedContext = const {},
     String? lastQuestion,
     String? pendingField,
     Duration timeout = const Duration(seconds: 15),
@@ -63,6 +64,7 @@ class AiRideAgentService {
       repaired: repairTranscript(transcript),
       now: now,
       currentState: currentState,
+      learnedContext: learnedContext,
       lastQuestion: lastQuestion,
       pendingField: pendingField,
     );
@@ -477,7 +479,7 @@ You extract ride-booking data for Chokro (Bangladesh) from Bangla, English
 and Banglish text produced by SPEECH-TO-TEXT. Words are often misheard:
 resolve mishearings by SOUND, not spelling.
 Known mishearings:
-- "রাইট শেয়ার", "রাইদ শেয়ার", "right share", "write share" = ride share
+- "রাইট শেয়ার", "রাইদ শেয়ার", "রাইট স্যার", "right share", "write share" = ride share
 - "কার পুল", "কার পুলিং", "car pool" = carpooling
 - "ইন্টার সিটি" = intercity
 - "বাইগ" = bike, "সি এন জি" = CNG, "গারি" = car
@@ -524,6 +526,8 @@ CURRENT LOCATION
 - Never put "current location" or similar into a location string.
 
 EXAMPLES
+State: {} | Reply: "5 মিনিট পরে একটা রাইড শেয়ার দিতে হবে মিরপুর 11 থেকে মিরপুর 10 এ যাব"
+→ {"ride_type":"ride_share","pickup_location":"মিরপুর 11","dropoff_location":"মিরপুর 10","start_after_minutes":5,"schedule_date":"<today's date>","schedule_time":"5 মিনিট পর"}
 State: {} | Reply: "মহাখালী থেকে গুলশান বাইকে আজ বিকাল ৪টায়"
 → {"pickup_location":"মহাখালী","dropoff_location":"গুলশান","vehicle_type":"bike","schedule_time":"4:00 pm"}
 State: {"ride_type":"ride_share"} | Asked: vehicle | Reply: "সি এন জি"
@@ -545,13 +549,17 @@ State: {} | Reply: "বিকাল ৪টায়" (no day said)
     required String repaired,
     required DateTime now,
     required Map<String, dynamic> currentState,
+    Map<String, dynamic> learnedContext = const {},
     required String? lastQuestion,
     required String? pendingField,
   }) {
+    final learnedLine = learnedContext.isNotEmpty
+        ? 'USER LEARNED PREFERENCES: ${jsonEncode(learnedContext)}\n'
+        : '';
     return '''
 Current local time: "${now.toIso8601String()}"
 CURRENT BOOKING STATE (already collected): ${jsonEncode(currentState)}
-LAST QUESTION ASKED TO THE USER: "${lastQuestion ?? 'none (first message)'}"
+${learnedLine}LAST QUESTION ASKED TO THE USER: "${lastQuestion ?? 'none (first message)'}"
 FIELD BEING ASKED: ${pendingField ?? 'none'}
 USER REPLY (raw): "$transcript"
 USER REPLY (keywords repaired, trust for ride/vehicle words): "$repaired"
@@ -610,7 +618,7 @@ Return JSON with only the fields this reply fills or changes.
 
     if (pickup == null || dropoff == null) {
       final bnMatch = RegExp(
-        r'(.+?)\s+থেকে\s+(.+?)(?=\s+(?:আজকে|আজ|আগামীকাল|কালকে|কাল|সকাল|সকালে|দুপুর|বিকাল|বিকালে|বিকেল|বিকেলে|সন্ধ্যা|রাত|রাতে|\d+|দিয়ে|যাই|যাব|যেতে|চাই|বুক)(?![\u0980-\u09FF])|$)',
+        r'(.+?)\s+থেকে\s+(.+?)(?=\s+(?:আজকে|আজ|আগামীকাল|কালকে|কাল|সকাল|সকালে|দুপুর|বিকাল|বিকালে|বিকেল|বিকেলে|সন্ধ্যা|রাত|রাতে|\d+|দিয়ে|নিয়ে|যাই|যাব|যাবো|যেতে|চাই|বুক|আমি|এ|তে|দিতে|হবে)(?![\u0980-\u09FF])|$)',
       ).firstMatch(locText);
       if (bnMatch != null) {
         pickup ??= cleanLocationName(bnMatch.group(1));
@@ -1109,32 +1117,58 @@ Return JSON with only the fields this reply fills or changes.
     var value = raw.trim();
     if (value.isEmpty) return null;
 
+    // Strip leading/trailing relative time phrases (e.g. "5 মিনিট পরে", "in 10 mins").
+    value = value
+        .replaceAll(
+          RegExp(
+            r'^\s*(?:in\s+|after\s+)?\d+\s*(?:মিনিট|ঘণ্টা|ঘন্টা|mins?|minutes?|hrs?|hours?)\s*(?:পরে|পর|later|after)?\s*',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(
+          RegExp(
+            r'\s*(?:in\s+|after\s+)?\d+\s*(?:মিনিট|ঘণ্টা|ঘন্টা|mins?|minutes?|hrs?|hours?)\s*(?:পরে|পর|later|after)?\s*$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+
     const stopWords = [
       'আজকে', 'আজ', 'আগামীকাল', 'কালকে', 'কাল', 'সকাল', 'সকালে',
       'দুপুর', 'দুপুরে', 'বিকাল', 'বিকালে', 'বিকেল', 'বিকেলে',
       'সন্ধ্যা', 'সন্ধ্যায়', 'রাত', 'রাতে', 'সময়', 'পরে', 'পর',
       'মিনিট', 'ঘণ্টা', 'ঘন্টা', 'দিয়ে', 'নিয়ে', 'যাই', 'যাব',
       'যাবো', 'যেতে', 'চাই', 'বুক', 'করো', 'করুন', 'দিন', 'দাও',
-      'আমি', 'in', 'after', 'at', 'today', 'tomorrow', 'morning',
+      'দিতে', 'হবে', 'একটা', 'একটি', 'করতে', 'নিতে', 'আমি', 'আমার',
+      'এ', 'তে', 'রাইট', 'রাইড', 'শেয়ার', 'স্যার',
+      'in', 'after', 'at', 'today', 'tomorrow', 'morning',
       'afternoon', 'evening', 'night', 'minutes', 'mins', 'hours',
-      'book', 'ride', 'go', 'to', 'from',
+      'book', 'ride', 'go', 'to', 'from', 'a', 'an', 'need', 'want', 'please',
     ];
 
-    for (final word in stopWords) {
-      value = value
-          .replaceAll(
-        RegExp(r'(\s+' + RegExp.escape(word) + r')+$',
-            caseSensitive: false),
-        '',
-      )
-          .trim();
-      value = value
-          .replaceAll(
-        RegExp(r'^(' + RegExp.escape(word) + r'\s+)+',
-            caseSensitive: false),
-        '',
-      )
-          .trim();
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final word in stopWords) {
+        final before = value;
+        value = value
+            .replaceAll(
+              RegExp(r'(\s+' + RegExp.escape(word) + r')+$',
+                  caseSensitive: false),
+              '',
+            )
+            .trim();
+        value = value
+            .replaceAll(
+              RegExp(r'^(' + RegExp.escape(word) + r'\s+)+',
+                  caseSensitive: false),
+              '',
+            )
+            .trim();
+        if (value != before) changed = true;
+      }
     }
     return value.isEmpty ? null : value;
   }

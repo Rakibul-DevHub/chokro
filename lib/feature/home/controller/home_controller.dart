@@ -373,7 +373,11 @@ class HomeController extends GetxController {
   // SEARCH RIDE  ->  SUPABASE INSERT
   // --------------------------------------------------
 
-  Future<void> searchRide(String pickup, String dropoff) async {
+  Future<void> searchRide(
+    String pickup,
+    String dropoff, {
+    bool skipConfirmation = false,
+  }) async {
     final pickupText = pickup.trim();
     final dropoffText = dropoff.trim();
 
@@ -413,19 +417,21 @@ class HomeController extends GetxController {
       if (!shouldProceed) return;
     }
 
-    // Ensure fare is calculated and shown to the user before submitting.
-    if (fareEstimate.value == null ||
-        _cachedPickupText != pickupText ||
-        _cachedDropoffText != dropoffText) {
-      await _resolveCoordinatesForTexts(pickupText, dropoffText);
-    }
+    if (!skipConfirmation) {
+      // Ensure fare is calculated and shown to the user before submitting.
+      if (fareEstimate.value == null ||
+          _cachedPickupText != pickupText ||
+          _cachedDropoffText != dropoffText) {
+        await _resolveCoordinatesForTexts(pickupText, dropoffText);
+      }
 
-    final confirmed = await _confirmFareBeforeSubmit(
-      pickupText: pickupText,
-      dropoffText: dropoffText,
-      fare: fareEstimate.value,
-    );
-    if (!confirmed) return;
+      final confirmed = await _confirmFareBeforeSubmit(
+        pickupText: pickupText,
+        dropoffText: dropoffText,
+        fare: fareEstimate.value,
+      );
+      if (!confirmed) return;
+    }
 
     isSubmitting.value = true;
     try {
@@ -456,6 +462,15 @@ class HomeController extends GetxController {
 
       debugPrint('Ride search inserted: $response');
       await refreshActiveRequest();
+
+      // Clear location inputs & cached coordinates so old locations don't stick.
+      locController?.pickupController.clear();
+      locController?.dropoffController.clear();
+      pickupLatLng.value = null;
+      dropoffLatLng.value = null;
+      fareEstimate.value = null;
+      _cachedPickupText = '';
+      _cachedDropoffText = '';
 
       final activeRow = activeRequest.value ??
           (response.isNotEmpty ? response.first : null);
@@ -1293,7 +1308,11 @@ class HomeController extends GetxController {
   // SEARCH RIDE  ->  SUPABASE INSERT
   // --------------------------------------------------
 
-  Future<void> searchRide(String pickup, String dropoff) async {
+  Future<void> searchRide(
+    String pickup,
+    String dropoff, {
+    bool skipConfirmation = false,
+  }) async {
     final pickupText = pickup.trim();
     final dropoffText = dropoff.trim();
 
@@ -1333,19 +1352,21 @@ class HomeController extends GetxController {
       if (!shouldProceed) return;
     }
 
-    // Ensure fare is calculated and shown to the user before submitting.
-    if (fareEstimate.value == null ||
-        _cachedPickupText != pickupText ||
-        _cachedDropoffText != dropoffText) {
-      await _resolveCoordinatesForTexts(pickupText, dropoffText);
-    }
+    if (!skipConfirmation) {
+      // Ensure fare is calculated and shown to the user before submitting.
+      if (fareEstimate.value == null ||
+          _cachedPickupText != pickupText ||
+          _cachedDropoffText != dropoffText) {
+        await _resolveCoordinatesForTexts(pickupText, dropoffText);
+      }
 
-    final confirmed = await _confirmFareBeforeSubmit(
-      pickupText: pickupText,
-      dropoffText: dropoffText,
-      fare: fareEstimate.value,
-    );
-    if (!confirmed) return;
+      final confirmed = await _confirmFareBeforeSubmit(
+        pickupText: pickupText,
+        dropoffText: dropoffText,
+        fare: fareEstimate.value,
+      );
+      if (!confirmed) return;
+    }
 
     isSubmitting.value = true;
     try {
@@ -1376,6 +1397,15 @@ class HomeController extends GetxController {
 
       debugPrint('Ride search inserted: $response');
       await refreshActiveRequest();
+
+      // Clear location inputs & cached coordinates so old locations don't stick.
+      locController?.pickupController.clear();
+      locController?.dropoffController.clear();
+      pickupLatLng.value = null;
+      dropoffLatLng.value = null;
+      fareEstimate.value = null;
+      _cachedPickupText = '';
+      _cachedDropoffText = '';
 
       final activeRow = activeRequest.value ??
           (response.isNotEmpty ? response.first : null);
@@ -1696,6 +1726,8 @@ class HomeController extends GetxController {
 
     morningPickupTime.value = null;
     eveningPickupTime.value = null;
+    locController?.pickupController.clear();
+    locController?.dropoffController.clear();
     pickupLatLng.value = null;
     dropoffLatLng.value = null;
     fareEstimate.value = null;
