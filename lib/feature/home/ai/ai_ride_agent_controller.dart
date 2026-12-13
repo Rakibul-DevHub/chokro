@@ -148,6 +148,27 @@ class AiRideAgentController extends GetxController {
     unawaited(initSpeech());
     unawaited(_loadSavedTrips());
     unawaited(_loadLearnedProfile());
+    unawaited(_restorePendingScheduledBooking());
+  }
+
+  Future<void> _restorePendingScheduledBooking() async {
+    final saved = await StorageService.getPendingScheduledBooking(_currentUserId);
+    if (saved == null) return;
+
+    final targetIso = saved['target_post_iso']?.toString() ?? '';
+    final target = DateTime.tryParse(targetIso);
+    if (target == null) {
+      await StorageService.clearPendingScheduledBooking(_currentUserId);
+      return;
+    }
+
+    final remaining = target.difference(DateTime.now()).inSeconds;
+    if (remaining <= 0) {
+      pendingScheduledBooking.value = saved;
+      await postScheduledNow();
+    } else {
+      _startScheduledCountdownTo(saved, target);
+    }
   }
 
   Future<void> _loadLearnedProfile() async {
@@ -423,9 +444,56 @@ class AiRideAgentController extends GetxController {
   }
 
   String _sanitizeForSpeech(String raw) => raw
+      .replaceAll('→', ' থেকে ')
+      .replaceAll('৳', ' টাকা ')
       .replaceAll(RegExp(r'[*_`#]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+
+  List<String> _splitSpeechChunks(String text) {
+    final rawParts = text.split(RegExp(r'(?<=[।.?!])\s+|\n+'));
+    final chunks = <String>[];
+    for (final part in rawParts) {
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty) {
+        chunks.add(trimmed);
+      }
+    }
+    return chunks.isEmpty ? [text] : chunks;
+  }
+
+  String _bnRideName(String? ride) {
+    switch (ride) {
+      case 'carpooling':
+        return 'কারপুলিং';
+      case 'intercity':
+        return 'ইন্টারসিটি';
+      default:
+        return 'রাইড শেয়ার';
+    }
+  }
+
+  String _bnVehicleName(String? vehicle) {
+    switch (vehicle) {
+      case 'bike':
+        return 'বাইক';
+      case 'cng':
+        return 'সিএনজি';
+      case 'car':
+        return 'কার';
+      default:
+        return vehicle ?? '';
+    }
+  }
+
+  String _toBanglaDigits(String input) {
+    const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    var out = input;
+    for (var i = 0; i < 10; i++) {
+      out = out.replaceAll(i.toString(), bn[i]);
+    }
+    return out;
+  }
 
   Future<bool> _isLanguageAvailable(String langTag) async {
     try {
@@ -478,12 +546,16 @@ class AiRideAgentController extends GetxController {
       if (chosenLang != null) await _tts.setLanguage(chosenLang);
 
       isSpeaking.value = true;
-      final result = await _tts.speak(clean);
-      if (reqId != _speakRequestId) return;
+      final chunks = _splitSpeechChunks(clean);
+      for (final chunk in chunks) {
+        if (reqId != _speakRequestId) return;
+        final result = await _tts.speak(chunk);
+        if (reqId != _speakRequestId) return;
 
-      if (result != 1 && chosenLang != 'en-US') {
-        await _tts.setLanguage('en-US');
-        await _tts.speak(clean);
+        if (result != 1 && chosenLang != 'en-US') {
+          await _tts.setLanguage('en-US');
+          await _tts.speak(chunk);
+        }
       }
     } catch (e) {
       debugPrint('TTS error: $e');
@@ -2188,15 +2260,21 @@ class AiRideAgentController extends GetxController {
     await saveTripPreset(result);
     unawaited(_recordLearnedPreferences(result));
 
-    final delayMinutes = _resolveDelayMinutes(result);
-    if (delayMinutes > 0) {
-      _startScheduledCountdown(result, delayMinutes);
-      statusText.value = 'Scheduled in $delayMinutes min';
+    final targetTime = _resolveTargetPostTime(result);
+    if (targetTime != null) {
+      result['target_post_iso'] = targetTime.toIso8601String();
+      _startScheduledCountdownTo(result, targetTime);
+      unawaited(
+        StorageService.savePendingScheduledBooking(_currentUserId, result),
+      );
+      final remainingMins =
+          (targetTime.difference(DateTime.now()).inSeconds / 60).ceil();
+      statusText.value = 'Scheduled';
       final pickup = (result['pickup_location'] ?? '').toString();
       final dropoff = (result['dropoff_location'] ?? '').toString();
       final reply = selectedLocale.value == 'bn_BD'
-          ? 'নিশ্চিত! $delayMinutes মিনিট পর আপনার ট্রিপ ($pickup → $dropoff) পোস্ট করা হবে। চাইলে এখনই পোস্ট বা বাতিল করতে পারেন।'
-          : 'Confirmed! Your trip ($pickup → $dropoff) is scheduled to post in $delayMinutes min. You can Post Instantly or Cancel anytime.';
+          ? 'নিশ্চিত! নির্ধারিত সময়ে (${_toBanglaDigits(remainingMins.toString())} মিনিট পর) আপনার ট্রিপ ($pickup থেকে $dropoff) স্বয়ংক্রিয়ভাবে পোস্ট হবে। চাইলে এখনই পোস্ট বা বাতিল করতে পারেন।'
+          : 'Confirmed! Your trip ($pickup → $dropoff) is saved and will post automatically at the scheduled time. You can Post Instantly or Cancel anytime.';
       conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
       _clearActiveDraftAfterFinalize();
       await speak(reply);
@@ -2206,14 +2284,20 @@ class AiRideAgentController extends GetxController {
 
     statusText.value = 'Booking details confirmed';
     final fare = _estimateBookingFare();
-    final rideLabel = (result['ride_type'] ?? 'ride_share')
-        .toString()
-        .replaceAll('_', ' ');
+    final rideLabel = selectedLocale.value == 'bn_BD'
+        ? _bnRideName(result['ride_type']?.toString())
+        : (result['ride_type'] ?? 'ride_share')
+            .toString()
+            .replaceAll('_', ' ');
     final pickup = (result['pickup_location'] ?? '').toString();
     final dropoff = (result['dropoff_location'] ?? '').toString();
-    final fareText = fare != null ? ' (৳${fare.finalFare})' : '';
+    final fareText = fare != null
+        ? (selectedLocale.value == 'bn_BD'
+            ? ' (${_toBanglaDigits(fare.finalFare.toString())} টাকা)'
+            : ' (৳${fare.finalFare})')
+        : '';
     final reply = selectedLocale.value == 'bn_BD'
-        ? 'ধন্যবাদ! আপনার $rideLabel ট্রিপ ($pickup → $dropoff$fareText) পাঠানো হয়েছে এবং ভবিষ্যতের জন্য সেভ করা হয়েছে।'
+        ? 'ধন্যবাদ! আপনার $rideLabel ট্রিপ ($pickup থেকে $dropoff$fareText) পাঠানো হয়েছে এবং ভবিষ্যতের জন্য সেভ করা হয়েছে।'
         : 'Booked your $rideLabel trip ($pickup → $dropoff$fareText) and saved it for future calls.';
     conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
     onBookingJsonReady?.call(result);
@@ -2235,33 +2319,101 @@ class AiRideAgentController extends GetxController {
     await _persistSavedTrips();
   }
 
-  int _resolveDelayMinutes(JsonMap data) {
-    final direct = (data['start_after_minutes'] as num?)?.toInt() ?? 0;
-    if (direct > 0) return direct;
+  DateTime? _resolveTargetPostTime(JsonMap data) {
+    final now = DateTime.now();
+
+    final directMin = (data['start_after_minutes'] as num?)?.toInt() ?? 0;
+    if (directMin > 0) {
+      return now.add(Duration(minutes: directMin));
+    }
 
     final rawTime = data['schedule_time']?.toString().toLowerCase() ?? '';
-    final match = RegExp(r'(\d+)\s*(?:min|mins|minute|minutes|মিনিট)')
+    final minMatch = RegExp(r'(\d+)\s*(?:min|mins|minute|minutes|মিনিট)')
         .firstMatch(rawTime);
-    if (match != null) {
-      return int.tryParse(match.group(1) ?? '') ?? 0;
+    if (minMatch != null) {
+      final m = int.tryParse(minMatch.group(1) ?? '') ?? 0;
+      if (m > 0) return now.add(Duration(minutes: m));
     }
-    return 0;
+    final hrMatch = RegExp(r'(\d+)\s*(?:hr|hrs|hour|hours|ঘণ্টা|ঘন্টা)')
+        .firstMatch(rawTime);
+    if (hrMatch != null) {
+      final h = int.tryParse(hrMatch.group(1) ?? '') ?? 0;
+      if (h > 0) return now.add(Duration(hours: h));
+    }
+
+    final isoRaw = data['scheduled_time_iso']?.toString() ?? '';
+    if (isoRaw.isNotEmpty) {
+      final parsedIso = DateTime.tryParse(isoRaw);
+      if (parsedIso != null &&
+          parsedIso.difference(now).inSeconds >= 60) {
+        return parsedIso;
+      }
+    }
+
+    final dateRaw = data['schedule_date']?.toString() ?? '';
+    if (dateRaw.isNotEmpty) {
+      final parsedDate = DateTime.tryParse(dateRaw);
+      if (parsedDate != null) {
+        final parsedTime = _parseClockTime(rawTime);
+        final target = DateTime(
+          parsedDate.year,
+          parsedDate.month,
+          parsedDate.day,
+          parsedTime?.hour ?? 9,
+          parsedTime?.minute ?? 0,
+        );
+        if (target.difference(now).inSeconds >= 60) {
+          return target;
+        }
+      }
+    }
+
+    return null;
   }
 
-  void _startScheduledCountdown(JsonMap booking, int delayMinutes) {
+  ({int hour, int minute})? _parseClockTime(String raw) {
+    if (raw.isEmpty || raw.contains('now') || raw.contains('এখন')) {
+      return null;
+    }
+    final normalized = _normalizeAllNumbers(raw.toLowerCase());
+    final match = RegExp(r'(\d{1,2})(?::(\d{2}))?').firstMatch(normalized);
+    if (match == null) return null;
+
+    var hour = int.tryParse(match.group(1) ?? '') ?? 0;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final isPm = normalized.contains('pm') ||
+        normalized.contains('বিকাল') ||
+        normalized.contains('বিকেল') ||
+        normalized.contains('সন্ধ্যা') ||
+        normalized.contains('দুপুর') ||
+        normalized.contains('রাত');
+
+    if (isPm && hour < 12) hour += 12;
+    if (!isPm && hour == 12) hour = 0;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return (hour: hour, minute: minute);
+  }
+
+  void _startScheduledCountdownTo(JsonMap booking, DateTime targetTime) {
     _scheduledTimer?.cancel();
     pendingScheduledBooking.value = JsonMap.from(booking);
-    scheduledRemainingSeconds.value = delayMinutes * 60;
 
-    _scheduledTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (scheduledRemainingSeconds.value <= 1) {
-        timer.cancel();
+    void updateRemaining() {
+      final secs = targetTime.difference(DateTime.now()).inSeconds;
+      if (secs <= 0) {
+        _scheduledTimer?.cancel();
         _scheduledTimer = null;
         unawaited(postScheduledNow());
       } else {
-        scheduledRemainingSeconds.value--;
+        scheduledRemainingSeconds.value = secs;
       }
-    });
+    }
+
+    updateRemaining();
+    _scheduledTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => updateRemaining(),
+    );
   }
 
   Future<void> postScheduledNow() async {
@@ -2272,8 +2424,10 @@ class AiRideAgentController extends GetxController {
     _scheduledTimer = null;
     pendingScheduledBooking.value = null;
     scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
 
     final result = JsonMap.from(pending);
+    result.remove('target_post_iso');
     result['auto_submit'] = true;
     statusText.value = 'Posting ride now...';
 
@@ -2292,6 +2446,7 @@ class AiRideAgentController extends GetxController {
     _scheduledTimer = null;
     pendingScheduledBooking.value = null;
     scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
     statusText.value = 'Scheduled ride canceled';
 
     final msg = selectedLocale.value == 'bn_BD'
@@ -2776,6 +2931,27 @@ class AiRideAgentController extends GetxController {
     unawaited(initSpeech());
     unawaited(_loadSavedTrips());
     unawaited(_loadLearnedProfile());
+    unawaited(_restorePendingScheduledBooking());
+  }
+
+  Future<void> _restorePendingScheduledBooking() async {
+    final saved = await StorageService.getPendingScheduledBooking(_currentUserId);
+    if (saved == null) return;
+
+    final targetIso = saved['target_post_iso']?.toString() ?? '';
+    final target = DateTime.tryParse(targetIso);
+    if (target == null) {
+      await StorageService.clearPendingScheduledBooking(_currentUserId);
+      return;
+    }
+
+    final remaining = target.difference(DateTime.now()).inSeconds;
+    if (remaining <= 0) {
+      pendingScheduledBooking.value = saved;
+      await postScheduledNow();
+    } else {
+      _startScheduledCountdownTo(saved, target);
+    }
   }
 
   Future<void> _loadLearnedProfile() async {
@@ -3051,9 +3227,56 @@ class AiRideAgentController extends GetxController {
   }
 
   String _sanitizeForSpeech(String raw) => raw
+      .replaceAll('→', ' থেকে ')
+      .replaceAll('৳', ' টাকা ')
       .replaceAll(RegExp(r'[*_`#]+'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+
+  List<String> _splitSpeechChunks(String text) {
+    final rawParts = text.split(RegExp(r'(?<=[।.?!])\s+|\n+'));
+    final chunks = <String>[];
+    for (final part in rawParts) {
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty) {
+        chunks.add(trimmed);
+      }
+    }
+    return chunks.isEmpty ? [text] : chunks;
+  }
+
+  String _bnRideName(String? ride) {
+    switch (ride) {
+      case 'carpooling':
+        return 'কারপুলিং';
+      case 'intercity':
+        return 'ইন্টারসিটি';
+      default:
+        return 'রাইড শেয়ার';
+    }
+  }
+
+  String _bnVehicleName(String? vehicle) {
+    switch (vehicle) {
+      case 'bike':
+        return 'বাইক';
+      case 'cng':
+        return 'সিএনজি';
+      case 'car':
+        return 'কার';
+      default:
+        return vehicle ?? '';
+    }
+  }
+
+  String _toBanglaDigits(String input) {
+    const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+    var out = input;
+    for (var i = 0; i < 10; i++) {
+      out = out.replaceAll(i.toString(), bn[i]);
+    }
+    return out;
+  }
 
   Future<bool> _isLanguageAvailable(String langTag) async {
     try {
@@ -3106,12 +3329,16 @@ class AiRideAgentController extends GetxController {
       if (chosenLang != null) await _tts.setLanguage(chosenLang);
 
       isSpeaking.value = true;
-      final result = await _tts.speak(clean);
-      if (reqId != _speakRequestId) return;
+      final chunks = _splitSpeechChunks(clean);
+      for (final chunk in chunks) {
+        if (reqId != _speakRequestId) return;
+        final result = await _tts.speak(chunk);
+        if (reqId != _speakRequestId) return;
 
-      if (result != 1 && chosenLang != 'en-US') {
-        await _tts.setLanguage('en-US');
-        await _tts.speak(clean);
+        if (result != 1 && chosenLang != 'en-US') {
+          await _tts.setLanguage('en-US');
+          await _tts.speak(chunk);
+        }
       }
     } catch (e) {
       debugPrint('TTS error: $e');
@@ -4829,15 +5056,21 @@ class AiRideAgentController extends GetxController {
     await saveTripPreset(result);
     unawaited(_recordLearnedPreferences(result));
 
-    final delayMinutes = _resolveDelayMinutes(result);
-    if (delayMinutes > 0) {
-      _startScheduledCountdown(result, delayMinutes);
-      statusText.value = 'Scheduled in $delayMinutes min';
+    final targetTime = _resolveTargetPostTime(result);
+    if (targetTime != null) {
+      result['target_post_iso'] = targetTime.toIso8601String();
+      _startScheduledCountdownTo(result, targetTime);
+      unawaited(
+        StorageService.savePendingScheduledBooking(_currentUserId, result),
+      );
+      final remainingMins =
+          (targetTime.difference(DateTime.now()).inSeconds / 60).ceil();
+      statusText.value = 'Scheduled';
       final pickup = (result['pickup_location'] ?? '').toString();
       final dropoff = (result['dropoff_location'] ?? '').toString();
       final reply = selectedLocale.value == 'bn_BD'
-          ? 'নিশ্চিত! $delayMinutes মিনিট পর আপনার ট্রিপ ($pickup → $dropoff) পোস্ট করা হবে। চাইলে এখনই পোস্ট বা বাতিল করতে পারেন।'
-          : 'Confirmed! Your trip ($pickup → $dropoff) is scheduled to post in $delayMinutes min. You can Post Instantly or Cancel anytime.';
+          ? 'নিশ্চিত! নির্ধারিত সময়ে (${_toBanglaDigits(remainingMins.toString())} মিনিট পর) আপনার ট্রিপ ($pickup থেকে $dropoff) স্বয়ংক্রিয়ভাবে পোস্ট হবে। চাইলে এখনই পোস্ট বা বাতিল করতে পারেন।'
+          : 'Confirmed! Your trip ($pickup → $dropoff) is saved and will post automatically at the scheduled time. You can Post Instantly or Cancel anytime.';
       conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
       _clearActiveDraftAfterFinalize();
       await speak(reply);
@@ -4847,14 +5080,20 @@ class AiRideAgentController extends GetxController {
 
     statusText.value = 'Booking details confirmed';
     final fare = _estimateBookingFare();
-    final rideLabel = (result['ride_type'] ?? 'ride_share')
-        .toString()
-        .replaceAll('_', ' ');
+    final rideLabel = selectedLocale.value == 'bn_BD'
+        ? _bnRideName(result['ride_type']?.toString())
+        : (result['ride_type'] ?? 'ride_share')
+            .toString()
+            .replaceAll('_', ' ');
     final pickup = (result['pickup_location'] ?? '').toString();
     final dropoff = (result['dropoff_location'] ?? '').toString();
-    final fareText = fare != null ? ' (৳${fare.finalFare})' : '';
+    final fareText = fare != null
+        ? (selectedLocale.value == 'bn_BD'
+            ? ' (${_toBanglaDigits(fare.finalFare.toString())} টাকা)'
+            : ' (৳${fare.finalFare})')
+        : '';
     final reply = selectedLocale.value == 'bn_BD'
-        ? 'ধন্যবাদ! আপনার $rideLabel ট্রিপ ($pickup → $dropoff$fareText) পাঠানো হয়েছে এবং ভবিষ্যতের জন্য সেভ করা হয়েছে।'
+        ? 'ধন্যবাদ! আপনার $rideLabel ট্রিপ ($pickup থেকে $dropoff$fareText) পাঠানো হয়েছে এবং ভবিষ্যতের জন্য সেভ করা হয়েছে।'
         : 'Booked your $rideLabel trip ($pickup → $dropoff$fareText) and saved it for future calls.';
     conversation.add(AiChatMessage(role: AiRole.assistant, text: reply));
     onBookingJsonReady?.call(result);
@@ -4876,33 +5115,101 @@ class AiRideAgentController extends GetxController {
     await _persistSavedTrips();
   }
 
-  int _resolveDelayMinutes(JsonMap data) {
-    final direct = (data['start_after_minutes'] as num?)?.toInt() ?? 0;
-    if (direct > 0) return direct;
+  DateTime? _resolveTargetPostTime(JsonMap data) {
+    final now = DateTime.now();
+
+    final directMin = (data['start_after_minutes'] as num?)?.toInt() ?? 0;
+    if (directMin > 0) {
+      return now.add(Duration(minutes: directMin));
+    }
 
     final rawTime = data['schedule_time']?.toString().toLowerCase() ?? '';
-    final match = RegExp(r'(\d+)\s*(?:min|mins|minute|minutes|মিনিট)')
+    final minMatch = RegExp(r'(\d+)\s*(?:min|mins|minute|minutes|মিনিট)')
         .firstMatch(rawTime);
-    if (match != null) {
-      return int.tryParse(match.group(1) ?? '') ?? 0;
+    if (minMatch != null) {
+      final m = int.tryParse(minMatch.group(1) ?? '') ?? 0;
+      if (m > 0) return now.add(Duration(minutes: m));
     }
-    return 0;
+    final hrMatch = RegExp(r'(\d+)\s*(?:hr|hrs|hour|hours|ঘণ্টা|ঘন্টা)')
+        .firstMatch(rawTime);
+    if (hrMatch != null) {
+      final h = int.tryParse(hrMatch.group(1) ?? '') ?? 0;
+      if (h > 0) return now.add(Duration(hours: h));
+    }
+
+    final isoRaw = data['scheduled_time_iso']?.toString() ?? '';
+    if (isoRaw.isNotEmpty) {
+      final parsedIso = DateTime.tryParse(isoRaw);
+      if (parsedIso != null &&
+          parsedIso.difference(now).inSeconds >= 60) {
+        return parsedIso;
+      }
+    }
+
+    final dateRaw = data['schedule_date']?.toString() ?? '';
+    if (dateRaw.isNotEmpty) {
+      final parsedDate = DateTime.tryParse(dateRaw);
+      if (parsedDate != null) {
+        final parsedTime = _parseClockTime(rawTime);
+        final target = DateTime(
+          parsedDate.year,
+          parsedDate.month,
+          parsedDate.day,
+          parsedTime?.hour ?? 9,
+          parsedTime?.minute ?? 0,
+        );
+        if (target.difference(now).inSeconds >= 60) {
+          return target;
+        }
+      }
+    }
+
+    return null;
   }
 
-  void _startScheduledCountdown(JsonMap booking, int delayMinutes) {
+  ({int hour, int minute})? _parseClockTime(String raw) {
+    if (raw.isEmpty || raw.contains('now') || raw.contains('এখন')) {
+      return null;
+    }
+    final normalized = _normalizeAllNumbers(raw.toLowerCase());
+    final match = RegExp(r'(\d{1,2})(?::(\d{2}))?').firstMatch(normalized);
+    if (match == null) return null;
+
+    var hour = int.tryParse(match.group(1) ?? '') ?? 0;
+    final minute = int.tryParse(match.group(2) ?? '0') ?? 0;
+    final isPm = normalized.contains('pm') ||
+        normalized.contains('বিকাল') ||
+        normalized.contains('বিকেল') ||
+        normalized.contains('সন্ধ্যা') ||
+        normalized.contains('দুপুর') ||
+        normalized.contains('রাত');
+
+    if (isPm && hour < 12) hour += 12;
+    if (!isPm && hour == 12) hour = 0;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return (hour: hour, minute: minute);
+  }
+
+  void _startScheduledCountdownTo(JsonMap booking, DateTime targetTime) {
     _scheduledTimer?.cancel();
     pendingScheduledBooking.value = JsonMap.from(booking);
-    scheduledRemainingSeconds.value = delayMinutes * 60;
 
-    _scheduledTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (scheduledRemainingSeconds.value <= 1) {
-        timer.cancel();
+    void updateRemaining() {
+      final secs = targetTime.difference(DateTime.now()).inSeconds;
+      if (secs <= 0) {
+        _scheduledTimer?.cancel();
         _scheduledTimer = null;
         unawaited(postScheduledNow());
       } else {
-        scheduledRemainingSeconds.value--;
+        scheduledRemainingSeconds.value = secs;
       }
-    });
+    }
+
+    updateRemaining();
+    _scheduledTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => updateRemaining(),
+    );
   }
 
   Future<void> postScheduledNow() async {
@@ -4913,8 +5220,10 @@ class AiRideAgentController extends GetxController {
     _scheduledTimer = null;
     pendingScheduledBooking.value = null;
     scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
 
     final result = JsonMap.from(pending);
+    result.remove('target_post_iso');
     result['auto_submit'] = true;
     statusText.value = 'Posting ride now...';
 
@@ -4933,6 +5242,7 @@ class AiRideAgentController extends GetxController {
     _scheduledTimer = null;
     pendingScheduledBooking.value = null;
     scheduledRemainingSeconds.value = 0;
+    await StorageService.clearPendingScheduledBooking(_currentUserId);
     statusText.value = 'Scheduled ride canceled';
 
     final msg = selectedLocale.value == 'bn_BD'
@@ -5088,16 +5398,19 @@ class AiRideAgentController extends GetxController {
       bookingData['start_after_minutes'] =
           (values['start_after_minutes'] as num).toInt();
     }
+    if (values['scheduled_time_iso'] != null &&
+        values['scheduled_time_iso'].toString().trim().isNotEmpty) {
+      bookingData['scheduled_time_iso'] =
+          values['scheduled_time_iso'].toString().trim();
+    }
 
     if (bookingData['ride_type'] == 'intercity') {
       bookingData['vehicle_type'] = 'car';
       bookingData['pool_type'] = null;
       bookingData.remove('excluded_days');
-      bookingData.remove('scheduled_time_iso');
     } else if (bookingData['ride_type'] == 'ride_share') {
       bookingData['pool_type'] = null;
       bookingData.remove('excluded_days');
-      bookingData.remove('scheduled_time_iso');
       // Women Mode is Intercity-only.
       bookingData.remove('women_only');
     } else if (bookingData['ride_type'] == 'carpooling') {
@@ -5189,12 +5502,8 @@ class AiRideAgentController extends GetxController {
         : const <String>[];
 
     if (selectedLocale.value == 'bn_BD') {
-      final rideName = ride == 'carpooling'
-          ? 'কারপুলিং'
-          : ride == 'intercity'
-          ? 'ইন্টারসিটি'
-          : 'রাইড শেয়ার';
-      final effVehicle = ride == 'intercity' ? 'car' : vehicle;
+      final rideName = _bnRideName(ride?.toString());
+      final vehicleBn = _bnVehicleName(vehicle?.toString());
       // Women Mode is Intercity-only.
       final womenPart = ride == 'intercity'
           ? 'ওমেন মোড: ${womenOnly ? 'হ্যাঁ' : 'না'}। '
@@ -5205,14 +5514,16 @@ class AiRideAgentController extends GetxController {
           : '';
       final fare = _estimateBookingFare();
       final farePartBn = fare != null
-          ? ' আনুমানিক ভাড়া: ${fare.finalFare} টাকা${fare.isCarpooling ? ' (২০% ছাড়ে)' : ''}।'
+          ? ' আনুমানিক ভাড়া: ${_toBanglaDigits(fare.finalFare.toString())} টাকা${fare.isCarpooling ? ' (২০% ছাড়ে)' : ''}।'
           : '';
+      final timeBn =
+          timeStr.isNotEmpty ? _toBanglaDigits(_timeForSpeech(timeStr, true)) : '';
       return 'আপনার রাইড: $rideName। পিকআপ: $pickup। গন্তব্য: $dropoff। '
-          '${ride == 'intercity' ? '' : 'যানবাহন: $vehicle।'}'
+          '${ride == 'intercity' ? '' : 'যানবাহন: $vehicleBn। '}'
           '$womenPart'
           '$poolPart'
           '${dateIso.isNotEmpty ? ' তারিখ: ${_dateLabel(dateIso, true)}।' : ''}'
-          '${timeStr.isNotEmpty ? ' সময়: ${_timeForSpeech(timeStr, true)}।' : ''}'
+          '${timeBn.isNotEmpty ? ' সময়: $timeBn।' : ''}'
           '$farePartBn'
           ' তথ্যগুলো কি সঠিক? নিশ্চিত করতে হ্যাঁ বলুন, অথবা ভুল তথ্যটি বলুন।';
     }

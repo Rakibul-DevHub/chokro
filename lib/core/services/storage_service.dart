@@ -148,6 +148,33 @@ class StorageService {
     }
   }
 
+  // --- PENDING SCHEDULED AI RIDE ---
+  static Future<void> savePendingScheduledBooking(
+    String userId,
+    Map<String, dynamic> booking,
+  ) async {
+    await _storage.write(
+      key: 'ai_pending_scheduled_$userId',
+      value: jsonEncode(booking),
+    );
+  }
+
+  static Future<Map<String, dynamic>?> getPendingScheduledBooking(
+    String userId,
+  ) async {
+    try {
+      final raw = await _storage.read(key: 'ai_pending_scheduled_$userId');
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> clearPendingScheduledBooking(String userId) async {
+    await _storage.delete(key: 'ai_pending_scheduled_$userId');
+  }
+
   // --- CLEANUP ---
   static Future<void> clear() async {
     await _storage.delete(key: _accessTokenKey);

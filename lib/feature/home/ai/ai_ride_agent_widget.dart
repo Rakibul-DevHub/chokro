@@ -182,6 +182,8 @@ class _AgentSheet extends StatefulWidget {
 class _AgentSheetState extends State<_AgentSheet> {
   late final TextEditingController _textController;
   final ScrollController _historyScroll = ScrollController();
+  Worker? _transcriptWorker;
+  Worker? _convWorker;
 
   AiRideAgentController get c => widget.controller;
 
@@ -189,7 +191,22 @@ class _AgentSheetState extends State<_AgentSheet> {
   void initState() {
     super.initState();
     _textController = TextEditingController(text: c.liveTranscript.value);
-    ever(c.conversation, (_) {
+    _transcriptWorker = ever<String>(c.liveTranscript, (val) {
+      if (!mounted) return;
+      if (_textController.text != val) {
+        _textController.text = val;
+        _textController.selection = TextSelection.collapsed(
+          offset: _textController.text.length,
+        );
+      }
+    });
+    _convWorker = ever(c.conversation, (List<AiChatMessage> list) {
+      if (mounted && list.isNotEmpty && list.last.role == AiRole.user) {
+        _textController.clear();
+        if (c.liveTranscript.value.isNotEmpty) {
+          c.liveTranscript.value = '';
+        }
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_historyScroll.hasClients) {
           _historyScroll.animateTo(
@@ -204,6 +221,8 @@ class _AgentSheetState extends State<_AgentSheet> {
 
   @override
   void dispose() {
+    _transcriptWorker?.dispose();
+    _convWorker?.dispose();
     _textController.dispose();
     _historyScroll.dispose();
     super.dispose();
@@ -434,8 +453,15 @@ class _AgentSheetState extends State<_AgentSheet> {
 
     final isBn = c.selectedLocale.value == 'bn_BD';
     final secs = c.scheduledRemainingSeconds.value;
-    final mins = (secs ~/ 60).toString().padLeft(2, '0');
+    final days = secs ~/ 86400;
+    final hours = (secs % 86400) ~/ 3600;
+    final mins = ((secs % 3600) ~/ 60).toString().padLeft(2, '0');
     final remSecs = (secs % 60).toString().padLeft(2, '0');
+    final timeFormatted = days > 0
+        ? '${days}d ${hours.toString().padLeft(2, '0')}:$mins:$remSecs'
+        : hours > 0
+            ? '${hours.toString().padLeft(2, '0')}:$mins:$remSecs'
+            : '$mins:$remSecs';
     final pickup = pending['pickup_location']?.toString() ?? '';
     final dropoff = pending['dropoff_location']?.toString() ?? '';
 
@@ -458,8 +484,8 @@ class _AgentSheetState extends State<_AgentSheet> {
               Expanded(
                 child: Text(
                   isBn
-                      ? 'অপেক্ষমাণ পোস্ট: $mins:$remSecs বাকি'
-                      : 'Posting in $mins:$remSecs',
+                      ? 'অপেক্ষমাণ পোস্ট: $timeFormatted বাকি'
+                      : 'Posting in $timeFormatted',
                   style: const TextStyle(
                     fontWeight: FontWeight.w800,
                     fontSize: 14,
@@ -834,11 +860,23 @@ class _AgentSheetState extends State<_AgentSheet> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(22),
                       ),
+                      suffixIcon: IconButton(
+                        tooltip: isBn ? 'পাঠান' : 'Send',
+                        icon: const Icon(Icons.send_rounded, size: 20),
+                        onPressed: () async {
+                          final t = _textController.text.trim();
+                          if (t.isEmpty) return;
+                          _textController.clear();
+                          c.liveTranscript.value = '';
+                          await c.buildBookingJsonFromText(t);
+                        },
+                      ),
                     ),
                     onSubmitted: (v) async {
                       final t = v.trim();
                       if (t.isEmpty) return;
                       _textController.clear();
+                      c.liveTranscript.value = '';
                       await c.buildBookingJsonFromText(t);
                     },
                   ),
@@ -870,21 +908,6 @@ class _AgentSheetState extends State<_AgentSheet> {
                 ),
               ],
             ),
-            if (c.liveTranscript.value.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '"${c.liveTranscript.value}"',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontStyle: FontStyle.italic,
-                      color: theme.hintColor,
-                    ),
-                  ),
-                ),
-              ),
           ],
         ),
       ),
